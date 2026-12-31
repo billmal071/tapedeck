@@ -1,0 +1,29 @@
+# X Video Saver: design
+
+## Why
+Save videos from X (Twitter) to watch later, several at a time, by pasting their links. For the owner's own use.
+
+## Goals
+- Paste one or more post links into a Chrome extension and save each video in the best quality available.
+- Show each link's progress and, when it fails, why.
+- Work for posts that need the owner's X login.
+
+## Not doing
+- No hosted service, web page or public downloader.
+- No Chrome Web Store release, and no built-in video player.
+- No buttons injected into x.com in this version.
+
+## Approaches
+1. Extension only, using the public embed endpoint. Nothing to install, but private and age-restricted posts fail and the endpoint can change.
+2. **Extension plus a local helper that runs `yt-dlp` (chosen).** Handles more posts and login, and `yt-dlp` is maintained against X's changes. Costs a one-time install.
+
+## Design
+- **Extension** (Manifest V3, plain JS, no build step): a popup with a text box (one link per line), a "Download all" button and a list showing queued, downloading with percent, saved, or failed with the reason. A page (not the toolbar popup) is used if the popup closing would lose progress.
+- **Helper:** a small Python script that Chrome starts through Native Messaging. No server and no open port. It accepts only `x.com` / `twitter.com` post links, passes them to `yt-dlp` as arguments (never through a shell), downloads two at a time, and reports progress.
+- **Files:** `~/Downloads/X Videos/<author> - <post id>.mp4`. A post with several videos saves them all. An already saved post is skipped.
+- **Login:** off by default. A "Use my Chrome login" switch makes `yt-dlp` read this computer's Chrome cookies for X. Cookies are not copied, stored or sent anywhere else.
+- **Install:** one script that checks for `yt-dlp` and `ffmpeg` and registers the helper with Chrome. macOS first; Linux if it is free to add.
+- **Missing pieces:** if the helper or `yt-dlp` is missing, the popup says what to run.
+
+## Left to the builder
+Message format, fixed extension ID, file layout, tests.
