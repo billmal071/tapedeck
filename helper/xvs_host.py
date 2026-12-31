@@ -33,9 +33,11 @@ def classify(output):
     low = error.lower()
     if 'no video could be found' in low or 'no video formats found' in low:
         return 'No video in this post'
+    # Reading cookies started but never reported how many it got.
+    unread = 'Extracting cookies from' in output and not re.search(r'Extracted \d+ cookies', output)
     needs_login = re.search(r'authentication|\blog ?in\b|logged.in|nsfw|age-restricted|protected|--cookies', low)
     undecrypted = re.search(r'[1-9]\d* could not be decrypted', output)
-    if re.search(r'cookies? database|decrypt|keyring|keychain', low) or (needs_login and undecrypted):
+    if re.search(r'cookies? database|decrypt|keyring|keychain', low) or (needs_login and undecrypted) or unread:
         return 'Could not read Chrome cookies. Allow access when macOS asks, or switch off "Use my Chrome login".'
     if needs_login:
         return 'This post needs a login. Switch on "Use my Chrome login" and try again.'

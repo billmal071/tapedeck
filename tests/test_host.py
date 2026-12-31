@@ -54,6 +54,11 @@ class UnitTest(unittest.TestCase):
         self.assertIn('Chrome cookies', classify('Extracted 0 cookies from chrome (900 could not be decrypted)\n' + login))
         self.assertIn('Chrome cookies', classify('ERROR: could not find chrome cookies database'))
 
+    def test_unreadable_cookie_database(self):
+        start = 'Extracting cookies from chrome\n'
+        for error in ["ERROR: [Errno 13] Permission denied: '/h/Default/Cookies'", 'ERROR: file is not a database']:
+            self.assertIn('Chrome cookies', classify(start + error))
+
     def test_framing_round_trip(self):
         b = io.BytesIO(); write_message(b, {'type': 'ping'}); b.seek(0)
         self.assertEqual(read_message(b), {'type': 'ping'})
