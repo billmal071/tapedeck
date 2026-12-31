@@ -27,15 +27,19 @@ def build_args(url, out_dir, use_cookies):
 
 
 def classify(output):
-    low = output.lower()
-    if 'cookie' in low and ('error' in low or 'failed' in low):
-        return 'Could not read Chrome cookies. Allow access when macOS asks, or switch off "Use my Chrome login".'
-    if 'no video could be found' in low:
+    # Only ERROR lines: the rest of the log holds usernames and routine cookie messages.
+    errors = [line[6:].strip() for line in output.splitlines() if line.startswith('ERROR:')]
+    error = errors[-1] if errors else ''
+    low = error.lower()
+    if 'no video could be found' in low or 'no video formats found' in low:
         return 'No video in this post'
-    if re.search(r'authentication|log ?in|nsfw|\bage\b|age-restricted|protected', low):
+    needs_login = re.search(r'authentication|\blog ?in\b|logged.in|nsfw|age-restricted|protected|--cookies', low)
+    undecrypted = re.search(r'[1-9]\d* could not be decrypted', output)
+    if re.search(r'cookies? database|decrypt|keyring|keychain', low) or (needs_login and undecrypted):
+        return 'Could not read Chrome cookies. Allow access when macOS asks, or switch off "Use my Chrome login".'
+    if needs_login:
         return 'This post needs a login. Switch on "Use my Chrome login" and try again.'
-    errors = [line for line in output.splitlines() if line.startswith('ERROR:')]
-    return errors[-1][6:].strip()[:200] if errors else 'Download failed'
+    return error[:200] or 'Download failed'
 
 
 def read_message(stream):
@@ -76,7 +80,7 @@ def download(item, out_dir, use_cookies):
             return status('failed', error='yt-dlp not found. Run helper/install.sh.')
         running.add(proc)
     status('downloading', percent=0)
-    log, files, already = [], [], 0
+    log, files, already = [], [], set()
     for line in proc.stdout:
         line = line.rstrip('\n')
         if line.startswith('XVS '):
@@ -87,13 +91,14 @@ def download(item, out_dir, use_cookies):
         elif line.startswith('XVSFILE '):
             files.append(line[8:])
         else:
-            already += 'has already been downloaded' in line
+            if line.startswith('[download] ') and line.endswith(' has already been downloaded'):
+                already.add(line[len('[download] '):-len(' has already been downloaded')])
             log.append(line)
     code = proc.wait()
     with proc_lock:
         running.discard(proc)
     if code == 0 and files:
-        status('skipped' if already >= len(files) else 'saved', file=files[0])
+        status('skipped' if already.issuperset(files) else 'saved', file=files[0])
     else:
         status('failed', error=classify('\n'.join(log)))
 

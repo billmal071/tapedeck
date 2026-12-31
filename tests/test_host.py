@@ -13,9 +13,11 @@ open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/3'):
-    print('[download] x.mp4 has already been downloaded'); print('XVSFILE ' + out + '/x.mp4'); sys.exit()
+    print('[download] ' + out + '/x.mp4 has already been downloaded'); print('XVSFILE ' + out + '/x.mp4'); sys.exit()
 if url.endswith('/4'):
     open(os.environ['FAKE_PID'], 'w').write(str(os.getpid())); time.sleep(30)
+if url.endswith('/5'):
+    print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); print('XVSFILE ' + out + '/r.mp4'); sys.exit()
 print('XVS  50.0%', flush=True)
 print('XVSFILE ' + out + '/a - 1.mp4')
 '''
@@ -39,6 +41,18 @@ class UnitTest(unittest.TestCase):
         self.assertIn('Use my Chrome login', classify('ERROR: NSFW tweet requires authentication'))
         self.assertIn('switch', classify('ERROR: failed to decrypt cookies from chrome keychain'))
         self.assertEqual(classify('x\nERROR: something odd'), 'something odd')
+
+    def test_reasons_from_real_yt_dlp_output(self):
+        hint = ' Use --cookies, --cookies-from-browser, --username and --password to log in.'
+        chrome = 'Extracting cookies from chrome\nExtracted 900 cookies from chrome\n'
+        login = 'ERROR: [twitter] 1: NSFW tweet requires authentication.' + hint
+        self.assertIn('needs a login', classify(login))
+        self.assertIn('needs a login', classify(chrome + login))
+        self.assertEqual(classify(chrome + 'ERROR: [twitter] 2: No video could be found in this tweet'), 'No video in this post')
+        self.assertEqual(classify('ERROR: [twitter] 3: No video formats found!; please report this issue on x'), 'No video in this post')
+        self.assertIn('HTTP Error 404', classify('[twitter] Extracting loginov/status/1\nERROR: HTTP Error 404: Not Found'))
+        self.assertIn('Chrome cookies', classify('Extracted 0 cookies from chrome (900 could not be decrypted)\n' + login))
+        self.assertIn('Chrome cookies', classify('ERROR: could not find chrome cookies database'))
 
     def test_framing_round_trip(self):
         b = io.BytesIO(); write_message(b, {'type': 'ping'}); b.seek(0)
@@ -72,6 +86,12 @@ class HostProcessTest(unittest.TestCase):
         self.assertTrue(done['0']['file'].endswith('a - 1.mp4'))
         self.assertEqual(done['1']['error'], 'No video in this post')
         self.assertNotIn('evil.com', open(self.log).read())
+
+    def test_resumed_download_counts_as_saved(self):
+        self.send('https://x.com/a/status/5')
+        while (m := read_message(self.p.stdout))['state'] in ('queued', 'downloading'):
+            pass
+        self.assertEqual(m['state'], 'saved')
 
     def test_closing_stdin_kills_downloads(self):
         self.send('https://x.com/a/status/4')
