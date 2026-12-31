@@ -1,0 +1,19 @@
+# X Video Saver
+
+Paste X (Twitter) post links into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
+
+## Install (once)
+1. `brew install yt-dlp ffmpeg python`
+2. `bash helper/install.sh`
+3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
+
+## Use
+Click the X Video Saver icon, paste links one per line, press **Download all**. Videos go to `Downloads/X Videos`. Keep the tab open until they finish.
+
+**Use my Chrome login** is for private or age-restricted posts. It lets `yt-dlp` read your Chrome cookies on this computer; macOS may ask you to allow it.
+
+## If downloads start failing
+X changes often. Run `brew upgrade yt-dlp`.
+
+## Tests
+`node --test tests/*.mjs` and `python3 -m unittest discover tests`
