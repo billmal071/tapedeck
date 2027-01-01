@@ -73,7 +73,7 @@ function load(index) {
   if (!port) connect();
   port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
   const which = playing.files.length > 1 ? `, video ${index + 1} of ${playing.files.length}` : '';
-  $('announce').textContent = `Loading ${nameOf(rows.get(playing.id))}${which}`;
+  $('announce').textContent = `Loading ${spokenName(rows.get(playing.id))}${which}`;
   renderTV();
 }
 
@@ -197,6 +197,7 @@ function render() {
     find('.length').textContent = clock(info.duration_string);
     find('.who').textContent = name;
     find('.who').href = r.url;
+    find('.who').setAttribute('aria-label', spoken);
     find('.text').textContent = postText(info.description);
     find('.window').setAttribute('aria-label', `${spoken} download`);
     find('.window').setAttribute('aria-valuenow', progress);

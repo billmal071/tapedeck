@@ -18,7 +18,9 @@ NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
-LOCKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.locks')  # ours, not shared /tmp
+FOLLOW_SECONDS = 10
+# Ours, not shared /tmp. run.sh says where, since an older copy of this may be running too.
+LOCKS = os.path.join(os.environ.get('TAPE_DECK') or os.path.dirname(os.path.abspath(__file__)), '.locks')
 CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
@@ -53,7 +55,7 @@ def redirect_of(url):
     """Where a link leads, or '' if it leads nowhere or the site cannot be reached."""
     parts = urlsplit(url)
     try:
-        site = http.client.HTTPSConnection(parts.hostname, timeout=10)
+        site = http.client.HTTPSConnection(parts.hostname, timeout=FOLLOW_SECONDS)
         try:
             site.request('HEAD', parts.path, headers={'User-Agent': 'Mozilla/5.0'})
             return site.getresponse().getheader('Location') or ''
@@ -66,7 +68,11 @@ def redirect_of(url):
 def full_link(url):
     """The full form of a TikTok short link, so that every link to a video counts as the same post."""
     if re.match(r'https://(?:v[mt]\.tiktok\.com|www\.tiktok\.com/t)/', url):
-        video = re.match(r'https://(?:www|m)\.tiktok\.com/(?:(@[\w.-]*)/video|v)/(\d+)', redirect_of(url), re.A)
+        answer = []  # from a thread, because the connection's own limit starts again for each address of the site
+        asking = threading.Thread(target=lambda: answer.append(redirect_of(url)), daemon=True)
+        asking.start()
+        asking.join(FOLLOW_SECONDS)
+        video = re.match(r'https://(?:www|m)\.tiktok\.com/(?:(@[\w.-]*)/video|v)/(\d+)', answer[0] if answer else '', re.A)
         if video:
             return f'https://www.tiktok.com/{video[1] or "@"}/video/{video[2]}'
     return url
@@ -203,6 +209,9 @@ def download(item, out_dir, use_cookies):
         turn = None
     try:
         known = recall(out_dir, post)
+        if not known['kept'] and item['url'] != url:  # saved when the short link could not be followed?
+            short = recall(out_dir, post_id(item['url']))
+            known = short if short['kept'] else known
         if known['whole']:
             files = rename([path for path, _ in known['kept']], name)
             remember(out_dir, post, files, [own for _, own in known['kept']], name or known['name'], known['info'])

@@ -188,7 +188,10 @@ class PageTest(unittest.TestCase):
             const heard=()=>[...document.querySelectorAll('.thumb')].map(b=>b.getAttribute('aria-label')).join();
             ok(heard(), heard()==='Show Instagram reel 1 on the TV,Show Instagram reel 2 on the TV,Show @ab on the TV');
             st('instagram:B',{state:'failed',error:'x'}); ok($('announce').textContent, $('announce').textContent==='Instagram reel 2: x');
-            ok('retry', document.querySelector('li.failed .retry').getAttribute('aria-label')==='Try Instagram reel 2 again');''')
+            ok('retry', document.querySelector('li.failed .retry').getAttribute('aria-label')==='Try Instagram reel 2 again');
+            st('instagram:A',{state:'saved',files:['/d/a.mp4'],info:{uploader:'Ann'}}); st('1',{state:'saved',files:['/d/b.mp4'],info:{uploader:'Ann'}});
+            ok('links', [...document.querySelectorAll('.who')].map(a=>a.getAttribute('aria-label')).join()==='Ann 1,Instagram reel,Ann 2');
+            document.querySelectorAll('li.saved .watch')[1].click(); ok($('announce').textContent, $('announce').textContent==='Loading Ann 2');''')
 
     def test_a_picture_that_no_longer_loads_is_hidden(self):
         self.run_page('''const url='https://pbs.twimg.com/gone.jpg'; type('https://x.com/a/status/1'); $('go').click();
