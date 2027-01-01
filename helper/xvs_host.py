@@ -25,6 +25,7 @@ TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporar
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
 FOLLOW_SECONDS = 10
+LOGIN_SECONDS = 60  # yt-dlp reads its login file when it starts, so an older one is not needed even if in use
 # Ours, not shared /tmp. run.sh says where, since an older copy of this may be running too.
 LOCKS = os.path.join(os.environ.get('TAPE_DECK') or os.path.dirname(os.path.abspath(__file__)), '.locks')
 LOGINS = os.path.join(os.path.dirname(LOCKS), '.logins')  # each file is here only while yt-dlp uses it
@@ -169,6 +170,10 @@ def build_args(url, out_dir, login=None):
     return args + ['--', url]
 
 
+class LoginProblem(Exception):
+    """The login could not be written down for yt-dlp."""
+
+
 def write_login(url, cookies):
     """Put the cookies for this link's site in a file for yt-dlp. Returns its path, or None if there are none."""
     domains = find_site(url)[3]
@@ -178,9 +183,10 @@ def write_login(url, cookies):
             return None
         domain, path, name, value = (c.get(k) for k in ('domain', 'path', 'name', 'value'))
         expires = c.get('expirationDate') or 0
-        if not all(isinstance(x, str) and not re.search(r'[\x00-\x1f\x7f]', x) for x in (domain, path, name, value)):
+        # Anything outside Latin-1 would make yt-dlp's whole request fail.
+        if not all(isinstance(x, str) and not re.search(r'[\x00-\x1f\x7f]|[^\x00-\xff]', x) for x in (domain, path, name, value)):
             return None
-        if not name or not isinstance(expires, (int, float)) or not any(f'.{domain}'.endswith(f'.{d}') for d in domains):
+        if not name or not isinstance(expires, (int, float)) or not 0 <= expires < 1e12 or not any(f'.{domain}'.endswith(f'.{d}') for d in domains):
             return None
         flag = lambda on: 'TRUE' if on else 'FALSE'
         return '\t'.join((domain, flag(domain.startswith('.')), path, flag(c.get('secure')), str(int(expires)), name, value))
@@ -188,12 +194,19 @@ def write_login(url, cookies):
     lines = [x for x in map(line, cookies if isinstance(cookies, list) else []) if x]
     if not lines:
         return None
-    os.makedirs(LOGINS, mode=0o700, exist_ok=True)
-    fd, login = tempfile.mkstemp(dir=LOGINS)  # only this user can read it
+    try:
+        os.makedirs(LOGINS, mode=0o700, exist_ok=True)
+        fd, login = tempfile.mkstemp(dir=LOGINS)  # only this user can read it
+    except OSError as e:
+        raise LoginProblem from e
     with proc_lock:
         logins.add(login)
-    with os.fdopen(fd, 'w', encoding='utf-8') as f:
-        f.write('# Netscape HTTP Cookie File\n' + '\n'.join(lines) + '\n')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write('# Netscape HTTP Cookie File\n' + '\n'.join(lines) + '\n')
+    except OSError as e:
+        delete_login(login)
+        raise LoginProblem from e
     return login
 
 
@@ -211,13 +224,22 @@ def delete_login(login):
 
 
 def clear_old_logins():
-    # Left by a crash. yt-dlp reads its file when it starts, so one over a minute old is not needed even if in use.
+    """Delete what a crash left. One that may be just starting to be used gets another look later."""
+    later = False
     try:
         for entry in os.scandir(LOGINS):
-            if time.time() - entry.stat(follow_symlinks=False).st_mtime > 60:
+            if entry.path in logins:
+                continue
+            if time.time() - entry.stat(follow_symlinks=False).st_mtime > LOGIN_SECONDS:
                 os.remove(entry.path)
+            else:
+                later = True
     except OSError:
         pass
+    if later:
+        again = threading.Timer(LOGIN_SECONDS, clear_old_logins)
+        again.daemon = True
+        again.start()
 
 
 def trim(info):
@@ -351,6 +373,9 @@ def download(item, out_dir, cookies=None):
                 status('downloading', retrying=True, percent=0)
                 time.sleep(RETRY_SECONDS)
                 saved_before = set(result[1])
+                if login:  # another tab's helper may have cleared it by now
+                    delete_login(login)
+                    login = write_login(url, cookies)
                 result = attempt(url, out_dir, login, status)
                 if result:
                     result = (result[0], result[1], result[2] - saved_before, result[3])
@@ -363,6 +388,8 @@ def download(item, out_dir, cookies=None):
                 delete_login(login)
             for own, path in moved:
                 try_move(own, path)  # still there only if the download failed
+    except LoginProblem:
+        status('failed', error='Could not pass your login to yt-dlp. Free some disk space, or switch off "Use my Chrome login".')
     except OSError:
         status('failed', error='yt-dlp not found. Run the Tape Deck installer again.')
     except Exception as e:  # a row must never be left spinning

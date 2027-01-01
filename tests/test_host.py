@@ -292,7 +292,8 @@ class UnitTest(unittest.TestCase):
 
     def test_odd_login_details_are_left_out(self):
         bad = [{'domain': '.evilx.com'}, {'domain': '.x.com.evil.io'}, {'value': 'a\tb'}, {'value': 'a\n.x.com\tTRUE\t/\tTRUE\t0\tb\tc'}, {'name': ''},
-               {'name': 7}, {'path': None}, {'expirationDate': 'soon'}, {'domain': 7}]
+               {'name': 7}, {'path': None}, {'expirationDate': 'soon'}, {'domain': 7},
+               {'value': '\U0001f36a'}, {'value': '\ud800'}, {'expirationDate': float('inf')}, {'expirationDate': float('nan')}]
         cookies = [{'domain': '.x.com', 'name': f'n{i}', 'value': 'v', 'path': '/', 'secure': True, **b} for i, b in enumerate(bad)]
         self.assertEqual(list(self.login('https://x.com/a/status/1', cookies + ['x', None, self.COOKIES[0]])), [('.x.com', 'auth')])
         for cookies in (None, 'x', {}, []):
@@ -322,6 +323,56 @@ class UnitTest(unittest.TestCase):
                 os.utime(path, (time.time() - age,) * 2)
             clear_old_logins()
             self.assertEqual(os.listdir(d), ['new'])  # yt-dlp may be about to read it
+
+    def test_a_login_left_just_before_the_start_is_deleted_soon_after(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', d), mock.patch('xvs_host.LOGIN_SECONDS', 0.3):
+            ours = os.path.join(d, 'ours')
+            for path in (os.path.join(d, 'left'), ours):
+                open(path, 'w').close()
+            with mock.patch('xvs_host.logins', {ours}):  # the retry may still need it
+                clear_old_logins()
+                self.assertEqual(len(os.listdir(d)), 2)
+                for _ in range(60):
+                    if len(os.listdir(d)) == 1:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(os.listdir(d), ['ours'])
+            clear_old_logins()  # leaves nothing waiting for the next test
+
+    def test_starting_the_helper_deletes_a_login_left_by_a_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            left = os.path.join(d, '.logins', 'left')
+            os.mkdir(os.path.dirname(left)); open(left, 'w').close(); os.utime(left, (time.time() - 120,) * 2)
+            subprocess.run([sys.executable, HOST], stdin=subprocess.DEVNULL, env={**os.environ, 'TAPE_DECK': d}, timeout=30)
+            self.assertEqual(os.listdir(os.path.dirname(left)), [])
+
+    def test_the_second_try_has_the_login_too(self):
+        seen = []
+        def attempt(url, out_dir, login, *_):
+            with open(login) as f:
+                seen.append('secret-x' in f.read())
+            os.remove(login)  # another tab's helper may have cleared it after a minute
+            return 1, [], set(), ['ERROR: Connection reset']
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send'), mock.patch('xvs_host.attempt', side_effect=attempt), mock.patch('xvs_host.RETRY_SECONDS', 0), \
+                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
+            self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
+        self.assertEqual(seen, [True, True])
+
+    def test_a_login_that_cannot_be_written_is_explained_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt') as tries, \
+                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            full = mock.Mock(side_effect=OSError(28, 'No space left on device'))
+            real = os.fdopen
+            def fdopen(fd, *a, **k):
+                f = real(fd, *a, **k)
+                return mock.MagicMock(__enter__=lambda _: mock.Mock(write=full), __exit__=lambda *_: f.close()) if k.get('encoding') else f
+            with mock.patch('os.fdopen', fdopen):
+                download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
+            self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
+            self.assertEqual(tries.call_count, 0)
+            self.assertIn('login', send.call_args[0][0]['error'])
+            self.assertIn('space', send.call_args[0][0]['error'])
 
     def test_a_login_that_is_still_open_is_deleted_once_it_is_closed(self):
         with tempfile.TemporaryDirectory() as d:

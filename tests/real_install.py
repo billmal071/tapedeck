@@ -16,7 +16,7 @@ WITH_LOCAL_LINKS = f'''
 import re, sys
 sys.path.insert(0, sys.argv[1])
 import xvs_host
-xvs_host.SITES.append(('local:', re.compile(r'http://127\\.0\\.0\\.1:\\d+/(\\w+)\\.m3u8'), 'generic', {NAME + ' - %(id)s'!r}))
+xvs_host.SITES.append(('local:', re.compile(r'http://127\\.0\\.0\\.1:\\d+/(\\w+)\\.m3u8'), 'generic', {NAME + ' - %(id)s'!r}, ()))
 xvs_host.main()
 '''
 
@@ -57,7 +57,9 @@ class RealInstallTest(unittest.TestCase):
     def talk(self, command, *messages, **options):
         """Starts the helper, sends it messages, and gives back what it says to each until it is done with that one."""
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **options) as running:
-            said = []
+            said, too_long = [], threading.Timer(120, running.kill)
+            too_long.start()
+            self.addCleanup(too_long.cancel)
             for message in messages:
                 write_message(running.stdin, message)
                 while True:

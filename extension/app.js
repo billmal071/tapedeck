@@ -6,7 +6,8 @@ const SETUP = disconnectNotice(false);
 // Chrome grants this when the login is switched on, and it is given back when switched off.
 const LOGIN = {
   permissions: ['cookies'],
-  origins: ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.tiktok.com/*', 'https://*.instagram.com/*'],
+  // Chrome goes by http for the few cookies not marked Secure. They are only ever used over https.
+  origins: ['*://*.x.com/*', '*://*.twitter.com/*', '*://*.tiktok.com/*', '*://*.instagram.com/*'],
 };
 // Kept for this tab, so a reload does not lose links that are typed or still downloading.
 function keepDraft() {
@@ -242,6 +243,19 @@ function showLogin(on) {
   chrome.storage.local.set({ useCookies: on });
 }
 
+// Chrome can stop sharing the login without us: in its settings, or from another tab.
+function loginTaken() {
+  showLogin(false);
+  chrome.permissions.remove(LOGIN).catch(() => {}); // what is left of it
+  $('notice').textContent = [$('notice').textContent, 'Chrome no longer shares your login, so it is switched off.'].filter(Boolean).join(' ');
+}
+
+async function readLogin(items) {
+  // Asked every time, because for a site taken back Chrome gives no cookies and no error.
+  if (!await chrome.permissions.contains(LOGIN)) throw new Error('not allowed');
+  return (await Promise.all(loginDomains(items).map((domain) => chrome.cookies.getAll({ domain })))).flat();
+}
+
 function start(items) {
   if (!playing || playing.over) backToQueue(); // a new download does not interrupt what is on
   for (const { id, url } of items) {
@@ -252,11 +266,7 @@ function start(items) {
   render();
   if (!port) connect();
   if (!$('cookies').checked) return port?.postMessage({ type: 'download', items });
-  Promise.all(loginDomains(items).map((domain) => chrome.cookies.getAll({ domain })))
-    .then((cookies) => cookies.flat(), () => { // taken back in Chrome's settings
-      showLogin(false);
-      $('notice').textContent = 'Chrome no longer shares your login, so it is switched off.';
-    })
+  readLogin(items).catch(() => { if ($('cookies').checked) loginTaken(); })
     .then((cookies) => port?.postMessage({ type: 'download', items, cookies }));
 }
 
@@ -374,10 +384,13 @@ $('cookies').addEventListener('change', async () => {
   }
   const allowed = await chrome.permissions.request(LOGIN).catch(() => false);
   showLogin(allowed);
-  if (!allowed) $('notice').textContent = 'Chrome did not get permission to share your login, so it stays off.';
+  $('notice').textContent = [setupProblem, allowed ? '' : 'Chrome did not get permission to share your login, so it stays off.'].filter(Boolean).join(' ');
+});
+chrome.permissions.onRemoved.addListener(async () => {
+  if ($('cookies').checked && !await chrome.permissions.contains(LOGIN) && $('cookies').checked) loginTaken();
 });
 chrome.storage.local.get(['useCookies', 'calm'], (s) => {
-  if (s.useCookies) chrome.permissions.contains(LOGIN).then(showLogin);
+  if (s.useCookies) chrome.permissions.contains(LOGIN).then((allowed) => (allowed ? showLogin(true) : loginTaken()));
   calm = s.calm ?? calm;
   showEffects();
 });
