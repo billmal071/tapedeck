@@ -1,5 +1,5 @@
 """Builds the website, and runs the installer it offers against stand-ins for the network."""
-import functools, http.server, json, os, re, subprocess, sys, tarfile, tempfile, threading, unittest
+import functools, http.server, json, os, re, subprocess, sys, tarfile, tempfile, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_install import APP, ROOT, current, installed, program  # noqa: E402
@@ -50,7 +50,10 @@ class WithSteps(http.server.SimpleHTTPRequestHandler):
     """The website, with our steps added to each page."""
     def do_GET(self):
         path = os.path.join(SITE, self.path.lstrip('/'))
-        if self.path == '/steps.js':
+        if self.path == '/pause':
+            time.sleep(0.02)
+            body, kind = b'', 'text/plain'
+        elif self.path == '/steps.js':
             body, kind = self.server.steps.encode(), 'text/javascript'
         elif path.endswith('.html'):
             with open(path, 'rb') as f:
@@ -74,7 +77,8 @@ class InChromeTest(unittest.TestCase):
             server.steps = """(async () => {
                 if (parent !== window) return; // the demo inside the page
                 const $ = (id) => document.getElementById(id), r = [], ok = (name, good) => r.push((good ? 'ok ' : 'FAIL ') + name);
-                const until = async (good) => { for (let i = 0; i < 600 && !good(); i++) await new Promise((f) => setTimeout(f, 50)); return good(); };
+                // Chrome skips ahead through setTimeout here, faster than a slow computer can draw the page. /pause takes real time.
+                const until = async (good) => { for (let i = 0; i < 600 && !good(); i++) { await new Promise((f) => setTimeout(f, 50)); await fetch('/pause'); } return good(); };
                 try { %s } catch (e) { r.push('FAIL threw ' + e.message); }
                 document.documentElement.dataset.result = r.join('|');
             })()""" % steps
