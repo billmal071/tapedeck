@@ -3,6 +3,7 @@
 # Run it again to update.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+folder="${1:-$(cd "$here/../extension" && pwd)}"  # where the person will find the extension
 
 # A Python that runs from any folder: https://github.com/astral-sh/python-build-standalone
 python_version=3.13.18+20261215
@@ -107,4 +108,4 @@ fi
 
 echo "Tape Deck's helper is ready. Next, in Chrome: open chrome://extensions and reload Tape Deck."
 echo "First time? Turn on Developer mode there, click Load unpacked and choose this folder:"
-(cd "$here/../extension" && pwd)
+echo "$folder"

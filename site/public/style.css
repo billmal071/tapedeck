@@ -1,0 +1,120 @@
+/* The app's own colours and lettering, with fonts included so they look the same on every system. */
+@font-face { font-family: Jost; src: url("fonts/jost-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Jost; src: url("fonts/jost-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
+@font-face { font-family: Marker; src: url("fonts/permanent-marker-latin-400-normal.woff2") format("woff2"); font-display: swap; }
+:root {
+  color-scheme: dark;
+  --room: #2433b8;
+  --plastic: #1b1a21;
+  --paper: #f7f8fa;
+  --ink: #15141b;
+  --soft: #c9d0ff;
+  --amber: #ffc21a;
+  --orange: #ff6a2b;
+  --teal: #14c7b0;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--room); color: var(--paper); font: 400 18px/1.5 Jost, "Century Gothic", system-ui, sans-serif; }
+body { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' fill='none' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M14 30q10-16 20 0t20 0' stroke='%23ffc21a' opacity='.55'/%3E%3Cpath d='M112 22l18 30H94z' stroke='%2314c7b0' opacity='.5'/%3E%3Ccircle cx='38' cy='112' r='13' stroke='%23ff6a2b' opacity='.55'/%3E%3Cpath d='M104 108l26 26m0-26l-26 26' stroke='%23c9d0ff' opacity='.28'/%3E%3Cpath d='M68 70h.1M150 82h.1M76 146h.1' stroke='%23fff' opacity='.5'/%3E%3C/svg%3E"); }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3, p, dl, dd, ol, ul { margin: 0; padding: 0; }
+h2 { font-weight: 800; font-size: clamp(32px, 5vw, 52px); line-height: 1.05; letter-spacing: -.025em; text-wrap: balance; }
+.skip { position: absolute; left: 16px; top: -60px; padding: 10px 16px; background: var(--paper); color: var(--ink); z-index: 2; }
+.skip:focus { top: 16px; }
+
+.hero { display: grid; justify-items: center; gap: 20px; padding: clamp(36px, 6vw, 64px) 24px 30px; text-align: center; }
+h1 { font-weight: 900; font-style: italic; font-size: clamp(64px, 14vw, 168px); line-height: .86; letter-spacing: -.055em; text-transform: uppercase; text-shadow: .035em 0 var(--orange), -.035em 0 var(--teal), 0 .07em 0 #0000004d; }
+.lead { max-width: 36em; font-size: clamp(19px, 2.2vw, 23px); line-height: 1.4; text-wrap: balance; padding: 6px 18px; background: var(--room); border-radius: 8px; }
+.button { display: inline-block; padding: 14px 30px 15px; border-radius: 10px; background: var(--paper); color: var(--ink); font-weight: 700; font-size: 20px; text-decoration: none; box-shadow: 0 7px 0 #0f186b; transition: translate .12s, box-shadow .12s; }
+.phone { padding: 8px 18px; border-radius: 8px; background: var(--orange); color: var(--ink); font-weight: 600; }
+
+.demo { max-width: 1190px; margin: 0 auto; padding: 0 10px; }
+.demo h2 { width: fit-content; margin: 0 auto 18px; padding: 2px 14px; border-radius: 6px; background: var(--room); color: var(--amber); font: 400 clamp(20px, 2.6vw, 27px)/1.3 Marker, cursive; letter-spacing: 0; rotate: -1.5deg; }
+iframe { display: block; width: 100%; height: 860px; border: 0; color-scheme: dark; }
+
+/* A folded instruction leaflet: one panel for each step. */
+.leaflet { max-width: 1260px; margin: 70px auto 0; background: var(--paper); color: var(--ink); color-scheme: light; box-shadow: 0 24px 50px #0006; }
+.leaflet::before { content: ""; display: block; height: 30px; background: linear-gradient(var(--amber) 0 10px, var(--orange) 10px 20px, var(--teal) 20px); }
+.front { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px 40px; padding: clamp(28px, 4vw, 48px) clamp(22px, 3.4vw, 44px) 30px; }
+.front p { grid-column: 1; max-width: 32em; }
+fieldset { grid-area: 1 / 2 / span 2; display: flex; margin: 0; padding: 0; border: 0; }
+legend { padding: 0 0 6px; font-weight: 600; font-size: 16px; }
+fieldset span { display: block; padding: 9px 20px 10px; border: 2px solid var(--ink); margin-left: -2px; font-weight: 600; cursor: pointer; }
+label:first-of-type span { border-radius: 8px 0 0 8px; margin-left: 0; }
+label:last-of-type span { border-radius: 0 8px 8px 0; }
+fieldset input { position: absolute; opacity: 0; }
+fieldset span:hover { background: #e6e9f5; }
+input:checked + span { background: var(--ink); color: var(--paper); }
+input:focus-visible + span { outline: 3px solid var(--room); outline-offset: 2px; }
+.leaflet:has(#mac:checked) :is(.windows, .linux):not(.mac),
+.leaflet:has(#windows:checked) :is(.mac, .linux):not(.windows),
+.leaflet:has(#linux:checked) :is(.mac, .windows):not(.linux) { display: none; }
+
+.leaflet ol { display: grid; grid-template-columns: 1.45fr 1fr 1fr 1fr; list-style: none; counter-reset: step; border-block: 2px solid var(--ink); }
+.leaflet li { counter-increment: step; position: relative; display: flex; flex-direction: column; gap: 12px; padding: 24px clamp(18px, 2vw, 28px) 32px; font-size: 17px; line-height: 1.45; background: linear-gradient(90deg, #0000000f, #0000 26px calc(100% - 20px), #ffffff); }
+.leaflet li + li { border-left: 1px dashed #15141b66; }
+.leaflet li::before { content: counter(step); position: absolute; left: clamp(18px, 2vw, 28px); top: 14px; font-weight: 800; font-size: 58px; line-height: 1; color: var(--room); }
+svg { align-self: end; height: 118px; max-width: calc(100% - 48px); fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+svg .lit { fill: var(--amber); }
+h3 { font-weight: 700; font-size: 24px; line-height: 1.12; letter-spacing: -.01em; }
+b { font-weight: 650; }
+kbd { padding: 1px 7px 2px; border: 1.5px solid var(--ink); border-bottom-width: 3px; border-radius: 5px; font: 600 14px/1.3 Jost, sans-serif; white-space: nowrap; }
+.line { display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; background: #04110f; }
+.line code { padding: 13px 14px; color: #4dffd8; font: 600 13px/1.6 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.line button { min-height: 44px; border: 0; background: var(--amber); color: var(--ink); font: 700 16px Jost, sans-serif; cursor: pointer; }
+.line button:hover { background: #ffd354; }
+.line button:focus-visible { outline-color: var(--ink); outline-offset: -5px; }
+.why { max-width: 52em; padding: 22px clamp(22px, 3.4vw, 44px) 34px; font-size: 17px; }
+.leaflet a { color: var(--room); font-weight: 600; }
+
+/* Tapes lying in a pile, spines out. */
+.stack { max-width: 1000px; margin: 96px auto 0; padding: 0 24px; }
+.stack h2, .notes h2 { width: fit-content; padding: 2px 12px 6px; margin-left: -12px; border-radius: 8px; background: var(--room); }
+.stack ul { margin-top: 26px; list-style: none; filter: drop-shadow(0 18px 22px #0006); }
+.stack li { --stripe: var(--amber); display: flex; padding: 13px 20px; border-radius: 7px; background: var(--plastic); border-bottom: 3px solid #08070b; transition: translate .2s; }
+.stack li:nth-child(1) { margin: 0 34px 0 10px; }
+.stack li:nth-child(2) { --stripe: var(--orange); margin: 0 6px 0 38px; }
+.stack li:nth-child(3) { --stripe: var(--teal); margin: 0 26px 0 0; }
+.stack li:nth-child(4) { --stripe: #8f8da0; margin: 0 0 0 22px; }
+.stack b { flex: none; width: 200px; padding: 12px 0 12px 18px; border-left: 16px solid var(--stripe); border-radius: 3px 0 0 3px; background: var(--paper); color: var(--ink); font: 400 27px/1.15 Marker, cursive; }
+.stack span { flex: 1; display: flex; align-items: center; padding: 10px 18px; border-radius: 0 3px 3px 0; background: var(--paper); color: var(--ink); font-size: 18px; line-height: 1.3; }
+.stack .blank :is(b, span) { background: #d9dae2; }
+.stack::after { content: ""; display: block; height: 18px; margin: 0 -14px; border-radius: 3px; background: linear-gradient(#b8713a, #7a4420 45%, #4e2710); box-shadow: 0 14px 22px #0006; }
+
+.notes { max-width: 1000px; margin: 96px auto 0; padding: 0 24px; }
+dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 26px; }
+dl div { padding: 20px 24px 24px; background: #17217f; border-radius: 4px; }
+dt { font-weight: 700; font-size: 21px; line-height: 1.2; margin-bottom: 6px; }
+dd { color: #e3e7ff; font-size: 17px; }
+.notes a, footer a { color: var(--amber); }
+.fair { margin-top: 22px; padding: 12px 16px; background: var(--room); border-radius: 6px; max-width: 46em; }
+footer { padding: 76px 24px 48px; text-align: center; }
+footer p { width: fit-content; margin: 0 auto; padding: 4px 14px; background: var(--room); border-radius: 6px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .button:hover { translate: 0 -3px; box-shadow: 0 10px 0 #0f186b; }
+  .button:active { translate: 0 5px; box-shadow: 0 2px 0 #0f186b; }
+  .stack li:hover { translate: 16px 0; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (max-width: 1080px) {
+  .leaflet ol { grid-template-columns: 1fr 1fr; }
+  .leaflet li:nth-child(3) { border-left: 0; }
+  .leaflet li:nth-child(n + 3) { border-top: 1px dashed #15141b66; }
+}
+@media (max-width: 760px) {
+  .front { grid-template-columns: 1fr; }
+  fieldset { grid-area: auto; }
+  dl { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .demo { padding: 0; }
+  .leaflet ol { grid-template-columns: 1fr; }
+  .leaflet li + li { border-left: 0; border-top: 1px dashed #15141b66; }
+  .stack li:nth-child(n) { flex-direction: column; margin-inline: 0; }
+  .stack :is(b, span) { width: auto; padding: 10px 16px; border-left: 12px solid var(--stripe); border-radius: 0; }
+  .stack b { padding-bottom: 0; }
+}
+@media (forced-colors: active) { .leaflet, .stack li, .line, .button { border: 1px solid CanvasText; } }
