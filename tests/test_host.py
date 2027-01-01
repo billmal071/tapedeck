@@ -1,9 +1,10 @@
-import base64, io, json, os, re, signal, struct, subprocess, sys, tempfile, time, unittest
+import base64, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, clear_old_locks, read_message, valid_url, write_message  # noqa: E402
+from xvs_host import build_args, classify, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -15,7 +16,7 @@ done = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--print' and sy
 def progress(pct, fmt):
     print(prog.replace('%(progress._percent_str)s', pct).replace('%(info.id)s', 'v').replace('%(info.format_id)s', fmt), flush=True)
 for i, a in enumerate(sys.argv):
-    if a == '--print' and sys.argv[i + 1].startswith('before_dl:') and url.endswith('/8'):
+    if a == '--print' and sys.argv[i + 1].startswith('before_dl:') and (url.endswith('/8') or '/status/77' in url):
         print(sys.argv[i + 1].split(':', 1)[1].replace('%(.{uploader,uploader_id,description,thumbnail,duration_string})j',
               '{"uploader": "A", "uploader_id": "a", "description": "hello https://t.co/x", "thumbnail": "https://pbs.twimg.com/t.jpg", "duration_string": "0:12", "other": 1}'), flush=True)
 def finished(path):
@@ -46,6 +47,8 @@ if url.split('/')[-1].startswith('77'):
     names = ['v #1.mp4', 'v #2.mp4'] if url.endswith('/772') else ['v.mp4']
     for n in names:
         path = os.path.join(out, url.split('/')[-1] + ' ' + n); os.makedirs(out, exist_ok=True); open(path, 'w').write(url); finished(path)
+    if url.endswith('/773'):
+        print('[download] Title does not pass filter (!is_live), skipping ..')
     sys.exit()
 if url.endswith('/16'):
     finished(out + '/q.mp4')
@@ -112,6 +115,35 @@ class UnitTest(unittest.TestCase):
     def test_a_second_signal_during_shutdown_does_not_hang(self):
         code = 'import xvs_host as h\nwith h.proc_lock: h.shutdown()'
         subprocess.run([sys.executable, '-c', code], cwd=os.path.join(ROOT, 'helper'), timeout=5, check=True)
+
+    def test_a_name_is_used_on_drives_without_hard_links(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.link', side_effect=OSError('not supported')):
+            path = os.path.join(d, 'a.mp4'); open(path, 'w').close()
+            self.assertEqual(rename([path], 'Holiday'), [os.path.join(d, 'Holiday.mp4')])
+            self.assertEqual(os.listdir(d), ['Holiday.mp4'])
+
+    def test_many_renames_to_one_name_lose_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = [os.path.join(d, 'v%d.mp4' % n) for n in range(30)]
+            for p in paths:
+                with open(p, 'w') as f:
+                    f.write(p)
+            threads = [threading.Thread(target=rename, args=([p], 'same')) for p in paths]
+            for x in threads:
+                x.start()
+            for x in threads:
+                x.join()
+            found = [open(os.path.join(d, n)).read() for n in os.listdir(d)]
+            self.assertEqual(sorted(found), sorted(paths))
+
+    def test_changing_only_the_case_of_a_name_adds_no_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'holiday.mp4'); open(path, 'w').close()
+            self.assertEqual(os.path.basename(rename([path], 'Holiday')[0]), 'Holiday.mp4')
+            self.assertEqual(os.listdir(d), ['Holiday.mp4'])
+
+    def test_half_an_emoji_in_a_name_is_dropped(self):
+        self.assertEqual(safe_name('clip \ud83d'), 'clip')
 
     def test_framing_round_trip(self):
         b = io.BytesIO(); write_message(b, {'type': 'ping'}); b.seek(0)
@@ -309,6 +341,95 @@ class HostProcessTest(unittest.TestCase):
             path = self.named('771', bad)['files'][0]
             self.assertEqual(os.path.dirname(path), out, bad)
             self.assertFalse(os.path.basename(path).startswith('.'), bad)
+
+    def in_folder(self):
+        return sorted(n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if not n.startswith('.'))
+
+    def test_a_renamed_post_is_not_downloaded_again(self):
+        first = self.named('771', 'Holiday')
+        again = self.named('771', 'Holiday')
+        plain = self.named('771', None)
+        self.assertEqual([m['state'] for m in (first, again, plain)], ['saved', 'skipped', 'skipped'])
+        self.assertEqual(plain['files'], first['files'])
+        self.assertEqual(plain['info']['uploader'], 'A')  # the tape still shows whose post it is
+        self.assertEqual(self.in_folder(), ['Holiday.mp4'])
+        self.assertEqual(self.attempts(771), 1)
+
+    def test_a_saved_post_can_be_given_another_name(self):
+        self.named('772', 'match')
+        self.assertEqual(self.named('772', 'final')['state'], 'skipped')
+        self.assertEqual(self.in_folder(), ['final #1.mp4', 'final #2.mp4'])
+        self.assertEqual(self.named('772', None)['state'], 'skipped')
+        self.assertEqual(self.attempts(772), 1)
+
+    def test_a_deleted_video_is_downloaded_again(self):
+        os.remove(self.named('771', 'Holiday')['files'][0])
+        self.assertEqual(self.named('771', 'Holiday')['state'], 'saved')
+        self.assertEqual(self.attempts(771), 2)
+
+    def test_a_damaged_record_is_ignored(self):
+        self.named('771', 'Holiday')
+        record = [n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if n.startswith('.')]
+        self.assertEqual(len(record), 1)
+        with open(os.path.join(self.tmp.name, 'out', record[0]), 'a') as f:
+            f.write('{broken\n[1]\n{"id": "771", "files": ["../../etc/passwd"]}\n')
+        again = self.named('771', 'Holiday')
+        self.assertEqual(again['state'], 'skipped')
+        self.assertTrue(again['files'][0].endswith('/out/Holiday.mp4'))
+
+    def test_a_post_that_was_partly_live_is_checked_again(self):
+        self.named('773', 'game')
+        self.named('773', 'game')
+        self.assertEqual(self.attempts(773), 2)
+
+    def test_a_typed_extension_is_not_doubled(self):
+        self.assertEqual(os.path.basename(self.named('771', 'clip.MP4')['files'][0]), 'clip.mp4')
+
+    def until_quiet(self):
+        """Everything the helper sends until it has been silent for a while."""
+        seen = []
+
+        def listen():
+            while (m := read_message(self.p.stdout)) is not None:
+                seen.append(m)
+        threading.Thread(target=listen, daemon=True).start()
+        before = -1
+        while len(seen) != before:
+            before = len(seen)
+            time.sleep(0.5)
+        return seen
+
+    def big_video(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        with open(os.path.join(out, 'big.mp4'), 'wb') as f:
+            f.truncate(40 * 1024 * 1024)
+        write_message(self.p.stdin, {'type': 'read', 'name': 'big.mp4', 'token': 1})
+        return out
+
+    def test_a_newer_video_stops_the_older_one_being_sent(self):
+        with open(os.path.join(self.big_video(), 'small.mp4'), 'w') as f:
+            f.write('hello')
+        write_message(self.p.stdin, {'type': 'read', 'name': 'small.mp4', 'token': 2})
+        time.sleep(0.3)
+        tokens = [m['token'] for m in self.until_quiet()]
+        self.assertEqual(tokens.count(2), 1)
+        self.assertLess(tokens.count(1), 10)  # of 80
+
+    def test_sending_can_be_stopped(self):
+        self.big_video()
+        write_message(self.p.stdin, {'type': 'stop'})
+        time.sleep(0.3)
+        self.assertLess(len(self.until_quiet()), 10)
+
+    def test_saved_audio_plays_and_other_files_say_why_not(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        for name in ('space.m4a', 'odd.mkv'):
+            with open(os.path.join(out, name), 'w') as f:
+                f.write('hello')
+        self.assertEqual(self.read_back('space.m4a'), b'hello')
+        refused = self.read_back('odd.mkv')
+        self.assertEqual(refused['token'], 7)
+        self.assertNotIn('no longer', refused['error'])
 
     def read_back(self, name):
         write_message(self.p.stdin, {'type': 'read', 'name': name, 'token': 7})

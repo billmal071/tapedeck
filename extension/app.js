@@ -16,7 +16,7 @@ let port = null;
 let setupProblem = '';
 let picked = null;
 let names = JSON.parse(sessionStorage.getItem('names') ?? '{}'); // post id -> chosen file name
-let playing = null; // { id, files, index, token, pieces, url }
+let playing = null; // { id, files, from, index, token, url }, plus pieces and percent while loading
 let token = 0;
 let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -25,28 +25,36 @@ const nameOf = (r) => {
   return r.info?.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
 };
 
+function nameBox(id) {
+  const label = document.createElement('label');
+  label.dataset.id = id;
+  const input = document.createElement('input');
+  Object.assign(input, { value: names[id] ?? '', placeholder: 'optional', maxLength: 100 });
+  input.addEventListener('input', () => { names[id] = input.value; sessionStorage.setItem('names', JSON.stringify(names)); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  label.append(document.createElement('span'), input);
+  return label;
+}
+
 // One optional name box per link waiting to be downloaded.
 function renderNames() {
   const items = toQueue(parseLinks($('links').value), rows);
+  const wanted = new Set(items.map((i) => i.id));
   const old = new Map([...$('names').children].map((el) => [el.dataset.id, el]));
-  const wanted = items.map(({ id, url }) => {
-    if (old.has(id)) return old.get(id);
-    const label = document.createElement('label');
-    label.dataset.id = id;
-    const who = document.createElement('span');
-    who.textContent = `Name for @${new URL(url).pathname.split('/')[1]}`;
-    const input = document.createElement('input');
-    Object.assign(input, { value: names[id] ?? '', placeholder: 'optional', maxLength: 100 });
-    input.addEventListener('input', () => { names[id] = input.value; sessionStorage.setItem('names', JSON.stringify(names)); });
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    label.append(who, input);
-    return label;
+  for (const [id, el] of old) if (!wanted.has(id)) el.remove();
+  items.forEach(({ id, url }, i) => {
+    const label = old.get(id) ?? nameBox(id);
+    // Numbered, because two links can be from the same account.
+    const text = `Name ${i + 1}, @${new URL(url).pathname.split('/')[1]}`;
+    if (label.firstChild.textContent !== text) label.firstChild.textContent = text;
+    // Moving a box would drop the cursor, so leave the ones already in place.
+    const here = $('names').children[i] ?? null;
+    if (here !== label) $('names').insertBefore(label, here);
   });
-  // Only touch the list when the links change, so a box being typed in keeps focus.
-  if ([...old.keys()].join() !== items.map((i) => i.id).join()) $('names').replaceChildren(...wanted);
 }
 
 function stopPlaying() {
+  if (playing?.pieces) port?.postMessage({ type: 'stop' });
   if (playing?.url) URL.revokeObjectURL(playing.url);
   playing = null;
   $('tv-video').removeAttribute('src');
@@ -55,9 +63,7 @@ function stopPlaying() {
 }
 
 function load(index) {
-  playing.index = index;
-  playing.token = ++token;
-  playing.pieces = [];
+  Object.assign(playing, { index, token: ++token, pieces: [], percent: 0 });
   if (!port) connect();
   port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
 }
@@ -65,28 +71,34 @@ function load(index) {
 function watch(id) {
   stopPlaying();
   picked = id;
-  playing = { id, files: rows.get(id).files };
+  playing = { id, files: rows.get(id).files, from: document.activeElement };
   load(0);
   render();
-  $('tv-video').scrollIntoView({ block: 'nearest' });
+  $('announce').textContent = `Loading ${nameOf(rows.get(id))}`;
+  document.querySelector('.screen').scrollIntoView({ block: 'nearest' });
 }
 
 function receive(piece) {
-  if (!playing || piece.token !== playing.token) return;
-  playing.pieces.push(Uint8Array.from(atob(piece.data), (c) => c.charCodeAt(0)));
-  if (!piece.last) return;
+  if (!playing?.pieces || piece.token !== playing.token) return;
+  const bytes = Uint8Array.from(atob(piece.data), (c) => c.charCodeAt(0));
+  playing.pieces.push(new Blob([bytes])); // a blob can live outside this page's memory
+  playing.received = (playing.pieces.length > 1 ? playing.received : 0) + bytes.length;
+  playing.percent = Math.round((100 * playing.received) / (piece.size || 1));
+  if (!piece.last) return renderTV();
   if (playing.url) URL.revokeObjectURL(playing.url);
   playing.url = URL.createObjectURL(new Blob(playing.pieces, { type: 'video/mp4' }));
-  playing.pieces = [];
+  playing.pieces = null;
   $('tv-video').src = playing.url;
   $('tv-video').hidden = false;
   $('tv-video').play()?.catch(() => {}); // the controls are there if autoplay is refused
-  $('tv-video').focus();
+  // Only follow on from the button that asked; by now the person may be typing elsewhere.
+  if (document.activeElement === playing.from) $('tv-video').focus();
+  renderTV();
 }
 
 function renderTV() {
   const row = onScreen(rows, picked);
-  const [mode, value] = osd(row);
+  const [mode, value] = playing?.pieces ? ['◌ LOADING', `${playing.percent}%`] : osd(row);
   const info = row?.info ?? {};
   $('osd-mode').textContent = mode;
   $('osd-value').textContent = value;
@@ -119,10 +131,10 @@ function showEffects() {
 
 function makeCard(id) {
   const el = document.createElement('li');
-  el.innerHTML = `<button class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
+  el.innerHTML = `<div class="tape"><button class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
     <div class="label"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p></div>
     <div class="window" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i class="reel left"></i><i class="reel right"></i></div>
-    <p class="note"></p><button class="watch">▶ Watch</button><button class="retry">Try again</button>`;
+    <p class="note"></p><button class="watch">▶ Watch</button><button class="retry">Try again</button></div>`;
   el.querySelector('.thumb').addEventListener('click', () => {
     if (rows.get(id).files?.length) return watch(id);
     stopPlaying();
@@ -219,8 +231,7 @@ function submit() {
   const skipped = otherLinks($('links').value);
   $('links').value = '';
   $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
-  picked = null;
-  stopPlaying();
+  if (!playing) picked = null; // adding a link does not interrupt what is on
   start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
   updateButton();
 }
@@ -237,6 +248,12 @@ function connect() {
     }
     if (msg.type === 'chunk') return receive(msg);
     if (msg.type === 'notice') {
+      if (msg.token !== undefined) { // about a tape, which may no longer be the one wanted
+        if (msg.token !== playing?.token) return;
+        playing.pieces = null;
+        stopPlaying();
+        renderTV();
+      }
       $('notice').textContent = msg.error;
       return;
     }
@@ -248,6 +265,7 @@ function connect() {
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     port = null;
+    if (playing?.pieces) stopPlaying();
     if (!ready) setupProblem = SETUP;
     $('notice').textContent = disconnectNotice(ready);
     const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading');

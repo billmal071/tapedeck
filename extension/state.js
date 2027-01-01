@@ -78,6 +78,6 @@ export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
 // Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
-export const HELPER_VERSION = 4;
+export const HELPER_VERSION = 5;
 export const OUTDATED = 'The helper is out of date. Run helper/install.sh, then reload this page.';
 export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run helper/install.sh, then reload this page.';

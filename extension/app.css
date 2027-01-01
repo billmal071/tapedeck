@@ -54,7 +54,6 @@ textarea { flex: 1; width: 100%; min-height: 96px; resize: none; padding: 10px 1
 textarea::placeholder { color: #6f7d94; }
 .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 #go { flex: 1; min-height: 58px; border: 0; border-radius: 10px; background: var(--amber); color: var(--ink); font: 800 18px var(--display); cursor: pointer; box-shadow: 0 7px 0 #a87b00; transition: translate .08s, box-shadow .08s; }
-#go:active:not(:disabled) { translate: 0 5px; box-shadow: 0 2px 0 #a87b00; }
 #go:disabled { background: #3a3944; color: #9997a8; box-shadow: 0 7px 0 #24232b; cursor: default; }
 .login { display: flex; gap: 10px; align-items: center; cursor: pointer; font-size: 13px; font-weight: 600; }
 .login small { display: block; color: #8f8da0; font-weight: 400; font-size: 12px; }
@@ -83,7 +82,8 @@ footer { padding: 20px; text-align: center; color: var(--soft); font-size: 13px;
 li.downloading .reel { animation: spin 1.4s linear infinite; }
 
 #rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 52px 26px; align-items: end; margin: 0; padding: 0; list-style: none; }
-li { --stripe: var(--amber); position: relative; display: flex; flex-direction: column; padding: 12px; border-radius: 14px; background: var(--plastic); box-shadow: 0 16px 30px #0006, inset 0 1px 0 #ffffff1c; animation: insert .35s ease-out; }
+li { --stripe: var(--amber); position: relative; }
+.tape { position: relative; z-index: 1; display: flex; flex-direction: column; padding: 12px; border-radius: 14px; background: var(--plastic); box-shadow: 0 16px 30px #0006, inset 0 1px 0 #ffffff1c; animation: insert .35s ease-out; }
 li:nth-child(3n+2) { --stripe: var(--orange); }
 li:nth-child(3n) { --stripe: var(--teal); }
 @keyframes insert { from { translate: 0 -18px; opacity: 0; } }
@@ -107,8 +107,7 @@ li.failed .note { color: #ffab85; }
 
 /* Each tape brings its stretch of shelf with it. */
 li::after { content: ""; position: absolute; left: -13px; right: -13px; bottom: -17px; }
-li.picked { translate: 0 -10px; outline: 3px solid var(--amber); }
-li.picked::after { bottom: -27px; }
+li.picked .tape { translate: 0 -10px; outline: 3px solid var(--amber); }
 
 @media (max-width: 900px) {
   .set { grid-template-columns: 1fr; }
@@ -130,7 +129,7 @@ li.picked::after { bottom: -27px; }
 #empty h2, #empty p, footer span { padding: 4px 14px; border-radius: 6px; background: var(--room); }
 .calm * { animation: none !important; transition: none !important; }
 @media (forced-colors: active) {
-  li, .tv, .vcr, .slot textarea, #go { border: 1px solid CanvasText; }
+  .tape, .tv, .vcr, .slot textarea, #go { border: 1px solid CanvasText; }
   .login input:checked::after { background: Highlight; }
 }
 
@@ -139,32 +138,45 @@ li.picked::after { bottom: -27px; }
 #names:empty { display: none; }
 #names label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #a9a7b8; }
 #names label span { flex: none; width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#names input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #55535f; border-radius: 6px; background: #060508; color: var(--paper); font: 13px var(--body); }
+#names input { flex: 1; width: 0; min-width: 0; padding: 6px 8px; border: 1px solid #55535f; border-radius: 6px; background: #060508; color: var(--paper); font: 13px var(--body); }
 .watch { align-self: center; margin-top: 8px; padding: 7px 18px; border: 0; border-radius: 6px; background: var(--teal); color: var(--ink); font: 700 13px var(--display); cursor: pointer; }
 
-/* Mouse feedback: things that can be pressed lift, light up or move. */
-#go, .watch, .retry, .buttons button, .thumb, li, .knob, .slot textarea, #names input, .login input { transition: translate .15s, rotate .25s, scale .15s, box-shadow .15s, background-color .15s, border-color .15s, filter .15s; }
+/* Mouse feedback. Colour and glow here; everything that moves is in the block below. */
+#go, .watch, .retry, .buttons button, .tape, .knob, .slot textarea, #names input, .login input { transition: translate .15s, rotate .25s, scale .15s, box-shadow .15s, background-color .15s, border-color .15s, filter .15s; }
 .login input::after { transition: left .12s, scale .12s; }
-#go:hover:not(:disabled) { translate: 0 -3px; filter: brightness(1.08); box-shadow: 0 10px 0 #a87b00, 0 0 26px #ffc21a80; }
-#go:active:not(:disabled) { translate: 0 5px; box-shadow: 0 2px 0 #a87b00; }
-.buttons button:hover { translate: 0 -2px; background: var(--amber); color: var(--ink); }
-.watch:hover, .retry:hover { translate: 0 -2px; scale: 1.06; box-shadow: 0 6px 14px #0008; filter: brightness(1.08); }
-.watch:active, .retry:active, .buttons button:active { translate: 0 1px; scale: .97; }
-li:hover { translate: 0 -8px; box-shadow: 0 26px 36px #0008, inset 0 1px 0 #ffffff1c; }
-li:hover::after { bottom: -25px; } /* the shelf stays where it is */
-li:hover .reel { animation: spin 2.4s linear infinite; }
-li.downloading:hover .reel { animation-duration: 1.4s; }
+#go:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 7px 0 #a87b00, 0 0 26px #ffc21a80; }
+.buttons button:hover { background: var(--amber); color: var(--ink); }
+.watch:hover, .retry:hover { box-shadow: 0 6px 14px #0008; filter: brightness(1.08); }
+li:hover .tape { box-shadow: 0 26px 36px #0008, inset 0 1px 0 #ffffff1c; }
 .thumb img { transition: scale .25s, filter .25s; }
-.thumb:hover img { scale: 1.06; filter: brightness(1.12); }
-.thumb::after { content: "▶"; position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 52px; height: 52px; border-radius: 50%; background: #000b; color: #fff; font: 22px/52px system-ui; opacity: 0; scale: .6; transition: opacity .15s, scale .15s; pointer-events: none; }
-li.saved .thumb:hover::after, li.skipped .thumb:hover::after, li.saved .thumb:focus-visible::after, li.skipped .thumb:focus-visible::after { opacity: 1; scale: 1; }
+.thumb:hover img { filter: brightness(1.12); }
+.thumb::after { content: "▶"; position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 52px; height: 52px; border-radius: 50%; background: #000b; color: #fff; font: 22px/52px system-ui; opacity: 0; transition: opacity .15s, scale .15s; pointer-events: none; }
+li.saved .thumb:hover::after, li.skipped .thumb:hover::after, li.saved .thumb:focus-visible::after, li.skipped .thumb:focus-visible::after { opacity: 1; }
 .who:hover { color: var(--room); text-decoration-thickness: 2px; }
-.knob:hover { rotate: 40deg; }
-.knob + .knob:hover { rotate: 140deg; }
 .slot textarea:hover, #names input:hover { box-shadow: 0 0 0 2px #14c7b066; }
 .login:hover input { box-shadow: 0 0 0 2px var(--teal); }
-.login:hover input::after { scale: 1.15; }
 footer span:hover { color: var(--paper); }
-/* "Screen effects off" and the system setting keep the colour changes but nothing moves. */
-.calm li:hover, .calm .thumb:hover img, .calm .watch:hover, .calm .retry:hover, .calm #go:hover:not(:disabled) { translate: none; scale: none; }
-@media (prefers-reduced-motion: reduce) { li:hover, .thumb:hover img, .watch:hover, .retry:hover, #go:hover:not(:disabled) { translate: none; scale: none; } }
+
+/* Anything that moves under the mouse goes here, so "Screen effects off" and the system setting stop all of it. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.calm) {
+    & #go:hover:not(:disabled) { translate: 0 -3px; box-shadow: 0 10px 0 #a87b00, 0 0 26px #ffc21a80; }
+    & #go:active:not(:disabled) { translate: 0 5px; box-shadow: 0 2px 0 #a87b00; }
+    & .buttons button:hover { translate: 0 -2px; }
+    & :is(.watch, .retry):hover { translate: 0 -2px; scale: 1.06; }
+    & :is(.watch, .retry, .buttons button):active { translate: 0 1px; scale: .97; }
+    /* A button that moves would slip out from under a mouse at its edge and jitter. This keeps it under. */
+    & :is(#go:not(:disabled), .watch, .retry, .buttons button) { position: relative; }
+    & :is(#go:not(:disabled), .watch, .retry, .buttons button):hover::before { content: ""; position: absolute; inset: 0 0 -5px; }
+    & :is(#go:not(:disabled), .watch, .retry, .buttons button):active::before { content: ""; position: absolute; inset: -10px -3px -5px; }
+    /* The tape moves inside its list item, which stays still and keeps the mouse. */
+    & li:not(.picked):hover .tape { translate: 0 -8px; }
+    & li:hover .reel { animation: spin 2.4s linear infinite; }
+    & li.downloading:hover .reel { animation-duration: 1.4s; }
+    & .thumb:hover img { scale: 1.06; }
+    & .thumb:not(:hover, :focus-visible)::after { scale: .6; }
+    & .knob:hover { rotate: 40deg; }
+    & .knob + .knob:hover { rotate: 140deg; }
+    & .login:hover input::after { scale: 1.15; }
+  }
+}
