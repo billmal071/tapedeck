@@ -1,0 +1,350 @@
+import { otherLinks, parseLinks } from './links.js';
+import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
+
+const HOST = 'dev.godofshinobi.xvs';
+const SETUP = disconnectNotice(false);
+// Kept for this tab, so a reload does not lose links that are typed or still downloading.
+function keepDraft() {
+  const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading').map((r) => r.url);
+  sessionStorage.setItem('draft', [...unfinished, $('links').value].filter(Boolean).join('\n'));
+}
+const $ = (id) => document.getElementById(id);
+const cards = new Map();
+const batch = new Map(); // id -> row, for everything asked for since the queue was last empty
+let rows = new Map();
+let port = null;
+let setupProblem = '';
+let picked = null;
+let names = JSON.parse(sessionStorage.getItem('names') ?? '{}'); // post id -> chosen file name
+let playing = null; // { id, files, from, index, token, url }, plus pieces and percent while loading
+let token = 0;
+let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const nameOf = (r) => {
+  const handle = r.info?.uploader_id ?? new URL(r.url).pathname.split('/')[1];
+  return r.info?.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
+};
+
+function nameBox(id) {
+  const label = document.createElement('label');
+  label.dataset.id = id;
+  const input = document.createElement('input');
+  Object.assign(input, { value: names[id] ?? '', placeholder: 'optional', maxLength: 100 });
+  input.addEventListener('input', () => { names[id] = input.value; sessionStorage.setItem('names', JSON.stringify(names)); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  label.append(document.createElement('span'), input);
+  return label;
+}
+
+// One optional name box per link waiting to be downloaded.
+function renderNames() {
+  const items = toQueue(parseLinks($('links').value), rows);
+  const wanted = new Set(items.map((i) => i.id));
+  const old = new Map([...$('names').children].map((el) => [el.dataset.id, el]));
+  for (const [id, el] of old) if (!wanted.has(id)) el.remove();
+  items.forEach(({ id, url }, i) => {
+    const label = old.get(id) ?? nameBox(id);
+    // Numbered, because two links can be from the same account.
+    const text = `Name ${i + 1}, @${new URL(url).pathname.split('/')[1]}`;
+    if (label.firstChild.textContent !== text) label.firstChild.textContent = text;
+    // Moving a box would drop the cursor, so leave the ones already in place.
+    const here = $('names').children[i] ?? null;
+    if (here !== label) $('names').insertBefore(label, here);
+  });
+}
+
+function stopPlaying() {
+  if (document.activeElement === $('tv-video')) cards.get(playing?.id)?.querySelector('.watch').focus({ preventScroll: true });
+  if (playing?.pieces) port?.postMessage({ type: 'stop' });
+  if (playing?.url) URL.revokeObjectURL(playing.url);
+  playing = null;
+  $('tv-video').removeAttribute('src');
+  $('tv-video').load();
+  $('tv-video').hidden = true;
+}
+
+function load(index) {
+  Object.assign(playing, { index, token: ++token, pieces: [], percent: 0 });
+  if (!port) connect();
+  port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
+  const which = playing.files.length > 1 ? `, video ${index + 1} of ${playing.files.length}` : '';
+  $('announce').textContent = `Loading ${nameOf(rows.get(playing.id))}${which}`;
+  renderTV();
+}
+
+function watch(id) {
+  if (setupProblem === OUTDATED) { // it would not understand the request
+    $('notice').textContent = OUTDATED;
+    return;
+  }
+  stopPlaying();
+  picked = id;
+  playing = { id, files: rows.get(id).files, from: document.activeElement };
+  load(0);
+  render();
+  document.querySelector('.screen').scrollIntoView({ block: 'nearest' });
+}
+
+function receive(piece) {
+  if (!playing?.pieces || piece.token !== playing.token) return;
+  const bytes = Uint8Array.from(atob(piece.data), (c) => c.charCodeAt(0));
+  playing.pieces.push(new Blob([bytes])); // a blob can live outside this page's memory
+  playing.received = (playing.pieces.length > 1 ? playing.received : 0) + bytes.length;
+  playing.percent = Math.round((100 * playing.received) / (piece.size || 1));
+  if (!piece.last) return renderTV();
+  if (playing.url) URL.revokeObjectURL(playing.url);
+  playing.url = URL.createObjectURL(new Blob(playing.pieces, { type: 'video/mp4' }));
+  playing.pieces = null;
+  $('tv-video').src = playing.url;
+  $('tv-video').hidden = false;
+  $('tv-video').play()?.catch(() => {}); // the controls are there if autoplay is refused
+  // Only follow on from the button that asked; by now the person may be typing elsewhere.
+  if (document.activeElement === playing.from) $('tv-video').focus();
+  renderTV();
+}
+
+function renderTV() {
+  const row = onScreen(rows, picked);
+  const [mode, value] = playing?.pieces ? ['◌ LOADING', `${playing.percent}%`] : osd(row);
+  const info = row?.info ?? {};
+  $('osd-mode').textContent = mode;
+  $('osd-value').textContent = value;
+  $('osd-title').textContent = info.uploader ? `${info.uploader}: ${postText(info.description)}` : '';
+  const picture = safeThumbnail(info.thumbnail);
+  if (picture && $('tv-picture').getAttribute('src') !== picture) $('tv-picture').src = picture;
+  $('tv-picture').hidden = !picture;
+  const screen = document.querySelector('.screen').classList;
+  screen.toggle('failed', row?.state === 'failed');
+  screen.toggle('loading', !!playing?.pieces);
+
+  const all = [...rows.values()];
+  const done = all.filter((r) => r.state === 'saved' || r.state === 'skipped').length;
+  $('count').textContent = `${String(done).padStart(2, '0')}:${String(all.length).padStart(2, '0')}`;
+}
+
+function snow() {
+  const context = $('static').getContext('2d');
+  const frame = context.createImageData(160, 90);
+  for (let i = 0; i < frame.data.length; i += 4) {
+    frame.data.fill(Math.random() * 200, i, i + 3);
+    frame.data[i + 3] = 255;
+  }
+  context.putImageData(frame, 0, 0);
+}
+
+function showEffects() {
+  document.documentElement.classList.toggle('calm', calm);
+  $('effects').setAttribute('aria-pressed', String(!calm));
+  $('effects').textContent = calm ? 'Screen effects off' : 'Screen effects on';
+}
+
+function makeCard(id) {
+  const el = document.createElement('li');
+  el.innerHTML = `<div class="tape"><button class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
+    <div class="label"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p></div>
+    <div class="window" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i class="reel left"></i><i class="reel right"></i></div>
+    <p class="note"></p><button class="watch">▶ Watch</button><button class="retry">Try again</button></div>`;
+  el.querySelector('.thumb').addEventListener('click', () => {
+    if (rows.get(id).files?.length) return watch(id);
+    stopPlaying();
+    picked = id;
+    render();
+  });
+  el.querySelector('.watch').addEventListener('click', () => watch(id));
+  el.querySelector('.retry').addEventListener('click', () => {
+    el.querySelector('.thumb').focus(); // the button is about to disappear
+    const { url } = rows.get(id);
+    start([{ id, url, name: names[id] }]);
+  });
+  return el;
+}
+
+// Cards are updated in place so thumbnails do not reload on every progress tick.
+function render() {
+  for (const [id, el] of cards) {
+    if (!rows.has(id)) { el.remove(); cards.delete(id); }
+  }
+  for (const r of rows.values()) {
+    if (!cards.has(r.id)) {
+      cards.set(r.id, makeCard(r.id));
+      $('rows').append(cards.get(r.id));
+    }
+    const el = cards.get(r.id);
+    const find = (selector) => el.querySelector(selector);
+    const info = r.info ?? {};
+    const name = nameOf(r);
+    const done = r.state === 'saved' || r.state === 'skipped';
+    const progress = done ? 100 : Math.round(r.percent ?? 0);
+    el.className = r.state;
+    el.classList.toggle('picked', r.id === picked);
+    el.style.setProperty('--p', progress / 100);
+    const thumbnail = safeThumbnail(info.thumbnail);
+    if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
+    find('img').hidden = !thumbnail;
+    find('.thumb').setAttribute('aria-label', `${done ? 'Watch' : 'Show'} ${name} on the TV`);
+    find('.thumb').setAttribute('aria-pressed', String(r.id === picked));
+    find('.sticker').textContent = { downloading: 'recording', saved: 'saved', skipped: 'already taped', failed: 'no luck' }[r.state] ?? '';
+    find('.length').textContent = clock(info.duration_string);
+    find('.who').textContent = name;
+    find('.who').href = r.url;
+    find('.text').textContent = postText(info.description);
+    find('.window').setAttribute('aria-label', `${name} download`);
+    find('.window').setAttribute('aria-valuenow', progress);
+    find('.note').textContent = describe(r);
+    find('.retry').hidden = r.state !== 'failed';
+    find('.watch').hidden = !(done && r.files?.length);
+    find('.watch').setAttribute('aria-label', `Watch ${name} on the TV`);
+    find('.retry').setAttribute('aria-label', `Try ${name} again`);
+  }
+  renderTV();
+  $('summary').textContent = summary(rows);
+  $('empty').hidden = rows.size > 0;
+  $('clear').hidden = ![...rows.values()].some((r) => ['saved', 'skipped', 'failed'].includes(r.state));
+  document.title = tabTitle(rows);
+  updateButton();
+  finishBatch();
+  keepDraft();
+}
+
+function finishBatch() {
+  if (!batch.size || isBusy(rows)) return;
+  const finished = new Map(batch);
+  batch.clear();
+  chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon128.png', title: 'X Video Saver', message: batchNews(finished) });
+}
+
+function updateButton() {
+  renderNames();
+  const n = toQueue(parseLinks($('links').value), rows).length;
+  const verb = isBusy(rows) ? 'Add' : 'Download';
+  $('go').disabled = !n;
+  $('go').textContent = n > 1 ? `${verb} ${n} videos` : n ? `${verb} video` : isBusy(rows) ? 'Recording' : 'Download';
+}
+
+function start(items) {
+  for (const { id, url } of items) {
+    rows.set(id, { id, url, state: 'queued' });
+    if (playing?.id === id) stopPlaying();
+    batch.set(id, rows.get(id));
+  }
+  render();
+  if (!port) connect();
+  port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
+}
+
+const skippedNote = (n) => (n ? `${n} link${n > 1 ? 's' : ''} skipped. Only X post links work.` : '');
+
+function backToQueue() {
+  stopPlaying();
+  picked = null;
+}
+
+function submit() {
+  const items = toQueue(parseLinks($('links').value), rows);
+  if (!items.length) return;
+  const skipped = otherLinks($('links').value);
+  $('links').value = '';
+  $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
+  if (!playing || playing.over) backToQueue(); // adding a link does not interrupt what is on
+  $('links').focus({ preventScroll: true }); // the button or name box just used is going away
+  start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
+  updateButton();
+}
+
+function connect() {
+  port = chrome.runtime.connectNative(HOST);
+  let ready = false;
+  port.onMessage.addListener((msg) => {
+    if (msg.type === 'ready') {
+      ready = true;
+      setupProblem = msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : MISSING_TOOLS;
+      $('notice').textContent = setupProblem;
+      return;
+    }
+    if (msg.type === 'chunk') return receive(msg);
+    if (msg.type === 'notice') {
+      if (msg.token !== undefined) { // about a tape, which may no longer be the one wanted
+        if (msg.token !== playing?.token) return;
+        playing.pieces = null;
+        stopPlaying();
+        renderTV();
+      }
+      $('notice').textContent = msg.error;
+      return;
+    }
+    rows = applyStatus(rows, msg);
+    if (batch.has(msg.id) && rows.has(msg.id)) batch.set(msg.id, rows.get(msg.id));
+    if (msg.state === 'failed' && rows.has(msg.id)) $('announce').textContent = `${nameOf(rows.get(msg.id))}: ${msg.error}`;
+    render();
+  });
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    port = null;
+    if (playing?.pieces) stopPlaying();
+    if (!ready) setupProblem = SETUP;
+    $('notice').textContent = disconnectNotice(ready);
+    const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading');
+    for (const r of unfinished) {
+      rows = applyStatus(rows, { id: r.id, state: 'failed', error: 'The helper stopped' });
+      batch.set(r.id, rows.get(r.id));
+    }
+    // Hand the links back so nothing has to be copied again.
+    const typed = $('links').value.trim();
+    const queued = new Set(parseLinks(typed).map((l) => l.id));
+    const back = unfinished.filter((r) => !queued.has(r.id)).map((r) => r.url);
+    if (back.length) $('links').value = [typed, ...back].filter(Boolean).join('\n');
+    render();
+  });
+  port.postMessage({ type: 'ping' });
+}
+
+$('links').addEventListener('input', () => {
+  const text = $('links').value.trim();
+  const other = otherLinks(text);
+  $('notice').textContent = text && !parseLinks(text).length
+    ? 'No X post links found. A link looks like https://x.com/name/status/123'
+    : [setupProblem, skippedNote(other)].filter(Boolean).join(' ');
+  keepDraft();
+  updateButton();
+});
+$('links').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+});
+$('go').addEventListener('click', submit);
+$('open').addEventListener('click', () => {
+  if (!port) connect();
+  port?.postMessage({ type: 'open' });
+});
+$('clear').addEventListener('click', () => {
+  rows = new Map([...rows].filter(([, r]) => r.state === 'queued' || r.state === 'downloading'));
+  picked = null;
+  if (playing && !rows.has(playing.id)) stopPlaying();
+  render();
+  $('links').focus();
+});
+$('effects').addEventListener('click', () => {
+  calm = !calm;
+  chrome.storage.local.set({ calm });
+  showEffects();
+});
+// A post with several videos plays them one after another.
+$('tv-video').addEventListener('ended', () => {
+  if (!playing) return;
+  if (playing.index + 1 < playing.files.length) return load(playing.index + 1);
+  playing.over = true; // it can be replayed until there is something newer to show
+  if (isBusy(rows)) { backToQueue(); render(); }
+});
+$('tv-video').addEventListener('play', () => { if (playing) playing.over = false; });
+$('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
+chrome.storage.local.get(['useCookies', 'calm'], (s) => {
+  $('cookies').checked = s.useCookies === true;
+  calm = s.calm ?? calm;
+  showEffects();
+});
+snow();
+setInterval(() => { if (!calm && $('tv-picture').hidden) snow(); }, 80);
+$('links').value = sessionStorage.getItem('draft') ?? '';
+showEffects();
+render();
+addEventListener('beforeunload', (e) => { if (isBusy(rows)) e.preventDefault(); });
+connect();

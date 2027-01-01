@@ -27,3 +27,6 @@ Save videos from X (Twitter) to watch later, several at a time, by pasting their
 
 ## Left to the builder
 Message format, fixed extension ID, file layout, tests.
+
+## Added after first use
+The owner asked to name videos before saving and to watch them on the page's TV. This replaces "no built-in video player" above. The helper sends a saved file back in pieces over Native Messaging (no server, no new permission), and only `.mp4` files inside the videos folder.

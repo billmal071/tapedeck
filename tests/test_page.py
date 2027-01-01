@@ -1,0 +1,209 @@
+"""Runs the real page in headless Chrome with a stand-in for the extension APIs."""
+import os, re, shutil, subprocess, tempfile, unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+                           shutil.which('google-chrome') or '') if os.path.exists(c)), None)
+
+STUB = '''<script>
+window.sent=[];window.notes=[];window.host={};
+window.chrome={storage:{local:{get:(k,cb)=>setTimeout(()=>cb({})),set(){}}},notifications:{create:o=>notes.push(o.message)},
+runtime:{connectNative:()=>({onMessage:{addListener:f=>host.message=f},onDisconnect:{addListener:f=>host.drop=f},postMessage:m=>sent.push(m)})}};
+</script>'''
+
+STEPS = r'''<script>setTimeout(()=>{const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
+const type=v=>{$('links').value=v;$('links').dispatchEvent(new Event('input'))};
+const st=(id,o)=>host.message({type:'status',id,...o});
+try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
+document.title='RESULT|'+r.join('|')},300);</script>'''
+
+
+@unittest.skipUnless(CHROME, 'needs Google Chrome')
+class PageTest(unittest.TestCase):
+    def run_page(self, script, width=1280, before=''):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(os.path.join(ROOT, 'extension'), d, dirs_exist_ok=True)
+            with open(os.path.join(d, 'app.html')) as f:
+                page = f.read()
+            page = page.replace('<script type="module"', STUB + f'<script>{before}</script><script type="module"')
+            page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
+            with open(os.path.join(d, 'test.html'), 'w') as f:
+                f.write(page)
+            dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                  '--virtual-time-budget=3000', f'--window-size={width},900', '--dump-dom',
+                                  f'file://{d}/test.html'], capture_output=True, text=True, timeout=60).stdout
+        found = re.search(r'<title>RESULT\|([^<]*)', dom)
+        self.assertTrue(found, 'page did not finish')
+        results = found[1].split('|')
+        self.assertFalse([x for x in results if not x.startswith('ok ')], results)
+
+    def test_links_come_back_when_the_helper_dies(self):
+        self.run_page('''
+            type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:6}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.drop();
+            ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
+            ok('download is enabled', !$('go').disabled);''')
+
+    def test_typed_links_survive_a_reload(self):
+        self.run_page('''type('https://x.com/a/status/1');
+            ok('saved for the next load', sessionStorage.draft==='https://x.com/a/status/1');''')
+        self.run_page('''ok('comes back', $('links').value==='https://x.com/a/status/9' && !$('go').disabled);''',
+                      before="sessionStorage.draft='https://x.com/a/status/9';")
+
+    def test_missing_helper_advice_does_not_ask_for_a_reload(self):
+        self.run_page('''host.drop(); ok('no reload', !$('notice').textContent.includes('reload'));''')
+
+    def test_old_helper_warning_is_not_replaced_by_a_skipped_note(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true});
+            type('https://x.com/a/status/1 https://youtu.be/z'); $('go').click();
+            const t=$('notice').textContent; ok('both', t.includes('out of date') && t.includes('skipped'));''')
+
+    def test_unfinished_links_join_what_is_being_typed(self):
+        self.run_page('''type('https://x.com/a/status/1'); $('go').click();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:6}); type('https://x.com/b/status/2'); host.drop();
+            ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
+
+    def test_a_reload_mid_download_keeps_the_unfinished_links(self):
+        self.run_page('''type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
+            ok('both kept', sessionStorage.draft==='https://x.com/a/status/1\\nhttps://x.com/b/status/2');
+            st('1',{state:'saved',files:['/d/a.mp4']}); ok('only unfinished', sessionStorage.draft==='https://x.com/b/status/2');
+            st('2',{state:'saved',files:['/d/b.mp4']}); ok('nothing left', sessionStorage.draft==='');''')
+
+    def test_links_handed_back_are_kept_for_a_reload(self):
+        self.run_page('''type('https://x.com/a/status/1'); $('go').click(); host.drop();
+            ok('draft matches box', sessionStorage.draft===$('links').value && $('links').value.includes('/status/1'));''')
+
+    def test_the_cursor_stays_put_when_there_is_nothing_to_hand_back(self):
+        self.run_page('''type('https://x.com/a/status/1 more'); $('links').setSelectionRange(3,3); host.drop();
+            ok('cursor', $('links').selectionStart===3);''')
+
+    def test_missing_tools_ask_for_a_reload(self):
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:6});
+            const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
+
+    def test_a_name_typed_for_a_link_is_sent(self):
+        self.run_page('''type('https://x.com/a/status/1 https://x.com/b/status/2');
+            const boxes=document.querySelectorAll('#names input');
+            ok('one box per link', boxes.length===2 && boxes[0].labels.length===1);
+            boxes[1].value='Goal replay'; boxes[1].dispatchEvent(new Event('input'));
+            ok('survives more typing', (type($('links').value+' '), document.querySelectorAll('#names input')[1].value==='Goal replay'));
+            $('go').click(); const items=sent.at(-1).items;
+            ok('sent', items[1].name==='Goal replay' && !items[0].name); ok('boxes gone', !document.querySelector('#names input'));''')
+
+    def test_a_saved_tape_plays_on_the_tv(self):
+        self.run_page('''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['/d/My clip.mp4']});
+            document.querySelector('li .watch').click();
+            const ask=sent.at(-1); ok('asks by file name only', ask.type==='read' && ask.name==='My clip.mp4');
+            host.message({type:'chunk',token:ask.token-1,data:btoa('old'),last:true}); ok('stale piece ignored', $('tv-video').hidden);
+            host.message({type:'chunk',token:ask.token,data:btoa('ab'),last:false});
+            host.message({type:'chunk',token:ask.token,data:btoa('cd'),last:true});
+            ok('video shown', !$('tv-video').hidden && $('tv-video').src.startsWith('blob:'));
+            $('clear').click(); ok('stops when its tape is cleared', $('tv-video').hidden);''')
+
+    WATCHING = '''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['/d/a.mp4']});
+            const button=document.querySelector('li .watch'); button.focus(); button.click(); const ask=sent.at(-1);
+            const piece=(last,data='ab')=>host.message({type:'chunk',token:ask.token,data:btoa(data),size:8,last});'''
+
+    def test_a_ready_tape_does_not_take_the_keyboard(self):
+        self.run_page(self.WATCHING + '''$('links').focus(); piece(true);
+            ok('typing is not interrupted', document.activeElement===$('links') && !$('tv-video').hidden);''')
+        self.run_page(self.WATCHING + '''piece(true);
+            ok('otherwise the player gets it', document.activeElement===$('tv-video'));''')
+
+    def test_the_tv_shows_a_tape_loading(self):
+        self.run_page(self.WATCHING + '''ok('loading', $('osd-mode').textContent.includes('LOADING'));
+            piece(false); ok('how far', $('osd-value').textContent==='25%');
+            ok('said aloud', $('announce').textContent.includes('Loading'));
+            piece(true); ok('done', !$('osd-mode').textContent.includes('LOADING'));''')
+
+    def test_a_tape_that_cannot_play_stops_loading(self):
+        self.run_page(self.WATCHING + '''host.message({type:'notice',token:ask.token-1,error:'old'});
+            ok('old news ignored', $('notice').textContent!=='old');
+            host.message({type:'notice',token:ask.token,error:'gone'});
+            ok('explained', $('notice').textContent==='gone' && !$('osd-mode').textContent.includes('LOADING'));''')
+        self.run_page(self.WATCHING + '''host.drop(); ok('helper died', !$('osd-mode').textContent.includes('LOADING'));''')
+
+    def test_clearing_a_loading_tape_tells_the_helper(self):
+        self.run_page(self.WATCHING + '''$('clear').click(); ok('stop sent', sent.at(-1).type==='stop');''')
+
+    TWO = '''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['/d/a.mp4','/d/b.mp4']});
+            const button=document.querySelector('li .watch'), video=$('tv-video'); button.focus(); button.click();
+            const piece=(last)=>host.message({type:'chunk',token:sent.findLast(m=>m.type==='read').token,data:btoa('ab'),size:8,last});
+            const end=()=>video.dispatchEvent(new Event('ended')); const mode=()=>$('osd-mode').textContent; piece(true);'''
+
+    def test_the_second_video_shows_that_it_is_loading(self):
+        self.run_page(self.TWO + '''end(); piece(false); const z=e=>Number(getComputedStyle(e).zIndex);
+            ok('asked', sent.at(-1).name==='b.mp4'); ok('loading', mode().includes('LOADING') && $('osd-value').textContent==='25%');
+            ok('on top of the first video', z(document.querySelector('.osd')) > z(video));
+            ok('said aloud', $('announce').textContent.includes('2 of 2'));
+            piece(true); ok('then below', z(document.querySelector('.osd')) < z(video));''')
+
+    def test_focus_is_kept_when_the_second_video_cannot_play(self):
+        self.run_page(self.TWO + '''ok('player has focus', document.activeElement===video); end();
+            host.message({type:'notice',token:sent.at(-1).token,error:'gone'});
+            ok('back on the tape', document.activeElement===button);''')
+
+    def test_the_tv_moves_on_after_a_video_ends(self):
+        start = self.TWO + "end(); piece(true); const next=()=>{type('https://x.com/b/status/2'); $('go').click(); st('2',{state:'downloading',percent:5});};"
+        self.run_page(start + '''end(); next(); ok('recording', mode().includes('REC') && video.hidden);''')
+        self.run_page(start + '''next(); ok('not interrupted', !video.hidden); ok('still marked', !!document.querySelector('li.picked'));
+            video.focus(); end(); ok('recording', mode().includes('REC') && video.hidden); ok('focus', document.activeElement===button);''')
+        self.run_page(start + '''end(); video.dispatchEvent(new Event('play')); next(); ok('replay is not interrupted', !video.hidden);''')
+
+    def test_watching_waits_for_an_up_to_date_helper(self):
+        self.run_page('''host.message({type:'ready',version:4,ytdlp:'y',ffmpeg:true}); type('https://x.com/a/status/1'); $('go').click();
+            st('1',{state:'saved',files:['/d/a.mp4']}); document.querySelector('li .watch').click();
+            ok('not asked', !sent.some(m=>m.type==='read')); ok('not loading', !$('osd-mode').textContent.includes('LOADING'));
+            ok('told why', $('notice').textContent.includes('out of date'));''')
+
+    def test_the_cursor_returns_to_the_links_after_enter_in_a_name_box(self):
+        self.run_page('''type('https://x.com/a/status/1'); const input=document.querySelector('#names input'); input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+            ok('sent', sent.at(-1).type==='download'); ok('focus', document.activeElement===$('links'));''')
+
+    def test_adding_a_link_does_not_stop_the_video(self):
+        self.run_page(self.WATCHING + '''piece(true); type('https://x.com/b/status/2'); $('go').click();
+            ok('still playing', !$('tv-video').hidden && !!$('tv-video').src);''')
+
+    def test_a_name_box_keeps_focus_when_links_come_back(self):
+        self.run_page('''type('https://x.com/a/status/1'); $('go').click();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:6}); type('https://x.com/b/status/2');
+            const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
+            host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
+            ok('still typing', document.activeElement===input && input.value==='half ty');''')
+
+    def test_name_boxes_for_one_account_can_be_told_apart(self):
+        self.run_page('''type('https://x.com/a/status/1 https://x.com/a/status/2');
+            const [one,two]=[...document.querySelectorAll('#names label')].map(l=>l.textContent);
+            ok(one+' / '+two, one!==two && one.includes('@a'));
+            type('https://x.com/a/status/2'); ok('renumbered', document.querySelector('#names label').textContent===one);''')
+
+    def test_missing_helper_notice_survives_typing(self):
+        self.run_page('''host.drop(); type('https://x.com/a/status/1');
+            ok('notice stays', $('notice').textContent.includes('install.sh'));''')
+
+    def test_an_old_helper_is_pointed_out(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true});
+            ok('says out of date', $('notice').textContent.includes('out of date'));''')
+
+    def test_clearing_during_a_batch_keeps_the_count_right(self):
+        self.run_page('''
+            type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
+            st('1',{state:'saved',files:['/d/a.mp4']}); $('clear').click(); st('2',{state:'failed',error:'x'});
+            ok('counts both', notes.join()==='1 video saved, 1 failed');''')
+
+    def test_a_helper_notice_is_shown(self):
+        self.run_page('''host.message({type:'notice',error:'Could not open the videos folder'});
+            ok('shown', $('notice').textContent==='Could not open the videos folder');''')
+
+    def test_fits_a_narrow_window(self):
+        # headless Chrome will not go below 500px, so narrow the document itself
+        self.run_page('''document.documentElement.style.width='320px';
+            type('https://x.com/a/status/1'); $('go').click();
+            const wide=[...document.querySelectorAll('body *:not(.sr):not(.rows)')].filter(e=>e.getBoundingClientRect().right>321);
+            ok('nothing sticks out: '+wide.map(e=>e.tagName+'.'+e.className+'#'+e.id+' '+(e.parentElement.className||e.parentElement.tagName)+' '+Math.round(e.getBoundingClientRect().right)).slice(0,4), !wide.length);''')
+
+
+if __name__ == '__main__':
+    unittest.main()

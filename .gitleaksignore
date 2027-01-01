@@ -1,0 +1,2 @@
+# Extension PUBLIC key in the manifest (fixes the extension ID). Not a secret.
+bbf950859e48e21cd0e0522a7d87a66fa5cddf0f:extension/manifest.json:generic-api-key:6

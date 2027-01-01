@@ -1,0 +1,593 @@
+import base64, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
+
+ROOT = os.path.join(os.path.dirname(__file__), '..')
+HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
+sys.path.insert(0, os.path.join(ROOT, 'helper'))
+from xvs_host import build_args, classify, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
+
+FAKE = '''#!/usr/bin/env python3
+import os, sys, time
+url = sys.argv[-1]
+out = sys.argv[sys.argv.index('-P') + 1]
+arg = lambda name: sys.argv[sys.argv.index(name) + 1]
+prog = arg('--progress-template').split(':', 1)[1]
+done = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('after_move:')][0].split(':', 1)[1]
+def progress(pct, fmt):
+    print(prog.replace('%(progress._percent_str)s', pct).replace('%(info.id)s', 'v').replace('%(info.format_id)s', fmt), flush=True)
+for i, a in enumerate(sys.argv):
+    if a == '--print' and sys.argv[i + 1].startswith('before_dl:') and (url.endswith('/8') or '/status/77' in url):
+        print(sys.argv[i + 1].split(':', 1)[1].replace('%(.{uploader,uploader_id,description,thumbnail,duration_string})j',
+              '{"uploader": "A", "uploader_id": "a", "description": "hello https://t.co/x", "thumbnail": "https://pbs.twimg.com/t.jpg", "duration_string": "0:12", "other": 1}'), flush=True)
+def finished(path):
+    print(done.replace('%(filepath)s', path), flush=True)
+open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
+if url.endswith('/2'):
+    sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
+if url.endswith('/3'):
+    print('[download] ' + out + '/x.mp4 has already been downloaded'); finished(out + '/x.mp4'); sys.exit()
+if url.split('/')[-1].startswith('4'):
+    open(os.environ['FAKE_PID'], 'w').write(str(os.getpid())); time.sleep(30)
+if url.endswith('/5'):
+    print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); finished(out + '/r.mp4'); sys.exit()
+if url.endswith('/9'):
+    finished(out + '/q - 1.mp4'); sys.exit('ERROR: No suitable extractor found for URL https://e.com')
+if url.endswith('/10'):
+    finished(out + '/q - 2.mp4'); sys.exit('ERROR: HTTP Error 404: Not Found\\nERROR: No suitable extractor found for URL https://e.com')
+tries = open(os.environ['FAKE_LOG']).read().split().count(url)
+if url.endswith('/11') and tries == 1:
+    finished(out + '/one.mp4'); sys.exit('ERROR: Unable to download video data: HTTP Error 503: Unavailable')
+if url.endswith('/11'):
+    print('[download] ' + out + '/one.mp4 has already been downloaded'); finished(out + '/one.mp4'); sys.exit()
+if url.endswith('/12'):
+    sys.exit('ERROR: [twitter] 12: Read timed out.')
+if url.endswith('/13'):
+    print(sys.argv[[i for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('before_dl:')][0] + 1].split(':', 1)[1].split(' ')[0] + ' [1]', flush=True); finished(out + '/z.mp4'); sys.exit()
+if url.split('/')[-1].startswith('77'):
+    names = ['v #1.mp4', 'v #2.mp4'] if url.endswith(('/772', '/775')) else ['v.mp4']
+    for n in names:
+        path = os.path.join(out, url.split('/')[-1] + ' ' + n); os.makedirs(out, exist_ok=True)
+        if os.path.exists(path):
+            print('[download] ' + path + ' has already been downloaded')
+        else:
+            open(path, 'w').write(url + ' ' + n)
+        finished(path)
+    if url.endswith('/775') and tries > 1:
+        sys.exit('ERROR: HTTP Error 404: Not Found')
+    if url.endswith('/773'):
+        print('[download] Title does not pass filter (!is_live), skipping ..')
+    sys.exit()
+if url.endswith('/16'):
+    finished(out + '/q.mp4')
+    sys.exit('ERROR: HTTP Error 404: Not Found\\n[download] Title does not pass filter (!is_live), skipping ..')
+if url.endswith('/15'):
+    assert sys.argv[sys.argv.index('--match-filters') + 1] == '!is_live'
+    print('[download] Title does not pass filter (!is_live), skipping ..'); sys.exit()
+if url.endswith('/14'):
+    log = os.environ['FAKE_LOG'] + '.times'
+    open(log, 'a').write('start\\n'); time.sleep(0.6); open(log, 'a').write('end\\n')
+    finished(out + '/s.mp4'); sys.exit()
+if url.endswith('/6'):
+    finished(out + '/half.mp4'); sys.exit('ERROR: merge failed')
+if url.endswith('/7'):
+    for pct, fmt in (('60.0%', 'video'), ('55.0%', 'video'), ('10.0%', 'audio')):
+        progress(pct, fmt)
+    finished(out + '/m - 1.mp4'); finished(out + '/m - 2.mp4'); sys.exit()
+progress(' 50.0%', 'video')
+finished(out + '/a - 1.mp4')
+'''
+
+class UnitTest(unittest.TestCase):
+    def test_rejects_non_posts(self):
+        for u in ['https://evil.com/a/status/1', 'file:///etc/passwd', '--exec=rm', 'https://x.com/a',
+                  'https://x.com/a/status/1\n--exec=rm', None]:
+            self.assertFalse(valid_url(u), u)
+        self.assertTrue(valid_url('https://x.com/a/status/1'))
+
+    def test_args(self):
+        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        self.assertEqual(a[-2:], ['--', 'https://x.com/a/status/1'])
+        self.assertIn('%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s', a)
+        self.assertNotIn('--cookies-from-browser', a)
+        self.assertIn('--cookies-from-browser', build_args('https://x.com/a/status/1', '/tmp/o', True))
+
+    def test_reasons(self):
+        self.assertEqual(classify('ERROR: No video could be found in this tweet'), 'No video in this post')
+        self.assertIn('Use my Chrome login', classify('ERROR: NSFW tweet requires authentication'))
+        self.assertIn('switch', classify('ERROR: failed to decrypt cookies from chrome keychain'))
+        self.assertEqual(classify('x\nERROR: something odd'), 'something odd')
+
+    def test_reasons_from_real_yt_dlp_output(self):
+        hint = ' Use --cookies, --cookies-from-browser, --username and --password to log in.'
+        chrome = 'Extracting cookies from chrome\nExtracted 900 cookies from chrome\n'
+        login = 'ERROR: [twitter] 1: NSFW tweet requires authentication.' + hint
+        self.assertIn('needs a login', classify(login))
+        self.assertIn('needs a login', classify(chrome + login))
+        self.assertEqual(classify(chrome + 'ERROR: [twitter] 2: No video could be found in this tweet'), 'No video in this post')
+        self.assertEqual(classify('ERROR: [twitter] 3: No video formats found!; please report this issue on x'), 'No video in this post')
+        self.assertIn('HTTP Error 404', classify('[twitter] Extracting loginov/status/1\nERROR: HTTP Error 404: Not Found'))
+        self.assertIn('Chrome cookies', classify('Extracted 0 cookies from chrome (900 could not be decrypted)\n' + login))
+        self.assertIn('Chrome cookies', classify('ERROR: could not find chrome cookies database'))
+
+    def test_unreadable_cookie_database(self):
+        start = 'Extracting cookies from chrome\n'
+        for error in ["ERROR: [Errno 13] Permission denied: '/h/Default/Cookies'", 'ERROR: file is not a database']:
+            self.assertIn('Chrome cookies', classify(start + error))
+
+    def test_stays_on_x(self):
+        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        self.assertEqual(a[a.index('--use-extractors') + 1], 'twitter,twitter:(?!shortener).*')
+        self.assertEqual(classify('ERROR: No suitable extractor found for URL https://e.com'), 'No video in this post')
+
+    def test_a_second_signal_during_shutdown_does_not_hang(self):
+        code = 'import xvs_host as h\nwith h.proc_lock: h.shutdown()'
+        subprocess.run([sys.executable, '-c', code], cwd=os.path.join(ROOT, 'helper'), timeout=5, check=True)
+
+    def test_a_name_is_used_on_drives_without_hard_links(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.link', side_effect=OSError('not supported')):
+            path = os.path.join(d, 'a.mp4'); open(path, 'w').close()
+            self.assertEqual(rename([path], 'Holiday'), [os.path.join(d, 'Holiday.mp4')])
+            self.assertEqual(os.listdir(d), ['Holiday.mp4'])
+
+    def test_a_taken_name_is_safe_on_drives_without_hard_links(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.link', side_effect=OSError('not supported')):
+            for name in ('a.mp4', 'Holiday.mp4'):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write(name)
+            self.assertEqual(os.path.basename(rename([os.path.join(d, 'a.mp4')], 'Holiday')[0]), 'Holiday (2).mp4')
+            with open(os.path.join(d, 'Holiday.mp4')) as f:
+                self.assertEqual(f.read(), 'Holiday.mp4')
+
+    def test_a_shortcut_to_a_video_never_replaces_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            real, link = os.path.join(d, 'Holiday.mp4'), os.path.join(d, 'a - 50.mp4')
+            with open(real, 'w') as f:
+                f.write('video')
+            os.symlink('Holiday.mp4', link)
+            rename([link], 'Holiday')
+            with open(real) as f:
+                self.assertEqual(f.read(), 'video')
+
+    def test_a_long_name_keeps_one_extension(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'a.mp4'); open(path, 'w').close()
+            name = os.path.basename(rename([path], safe_name('あ' * 59 + '.mp4'))[0])
+            self.assertEqual(name, 'あ' * 59 + '.mp4')
+            self.assertLess(len(os.path.basename(rename([os.path.join(d, name)], safe_name('あ' * 100))[0]).encode()), 200)
+
+    def test_many_renames_to_one_name_lose_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = [os.path.join(d, 'v%d.mp4' % n) for n in range(30)]
+            for p in paths:
+                with open(p, 'w') as f:
+                    f.write(p)
+            threads = [threading.Thread(target=rename, args=([p], 'same')) for p in paths]
+            for x in threads:
+                x.start()
+            for x in threads:
+                x.join()
+            found = [open(os.path.join(d, n)).read() for n in os.listdir(d)]
+            self.assertEqual(sorted(found), sorted(paths))
+
+    def test_changing_only_the_case_of_a_name_adds_no_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'holiday.mp4'); open(path, 'w').close()
+            self.assertEqual(os.path.basename(rename([path], 'Holiday')[0]), 'Holiday.mp4')
+            self.assertEqual(os.listdir(d), ['Holiday.mp4'])
+
+    def test_half_an_emoji_in_a_name_is_dropped(self):
+        self.assertEqual(safe_name('clip \ud83d'), 'clip')
+
+    def test_framing_round_trip(self):
+        b = io.BytesIO(); write_message(b, {'type': 'ping'}); b.seek(0)
+        self.assertEqual(read_message(b), {'type': 'ping'})
+        self.assertIsNone(read_message(b))
+
+class HostProcessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
+        fake = os.path.join(t, 'yt-dlp'); open(fake, 'w').write(FAKE); os.chmod(fake, 0o755)
+        self.log, self.pid = os.path.join(t, 'log'), os.path.join(t, 'pid')
+        for name in ('open', 'xdg-open'):
+            path = os.path.join(t, name); open(path, 'w').write('#!/bin/sh\necho "$1" > "$FAKE_LOG.opened"\n'); os.chmod(path, 0o755)
+        env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
+                   FAKE_LOG=self.log, FAKE_PID=self.pid)
+        self.p = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+
+    def tearDown(self):
+        self.p.kill(); self.p.wait(); self.p.stdin.close(); self.p.stdout.close(); self.tmp.cleanup()
+
+    def send(self, *urls):
+        write_message(self.p.stdin, {'type': 'download', 'useCookies': False,
+                                     'items': [{'id': str(i), 'url': u} for i, u in enumerate(urls)]})
+
+    def test_batch(self):
+        self.send(*['https://x.com/a/status/%d' % n for n in (1, 2, 3)], 'https://evil.com/a/status/9')
+        done = {}
+        while len(done) < 4:
+            m = read_message(self.p.stdout)
+            if m['state'] in ('saved', 'skipped', 'failed'):
+                done[m['id']] = m
+        self.assertEqual([done[str(i)]['state'] for i in range(4)], ['saved', 'failed', 'skipped', 'failed'])
+        self.assertTrue(done['0']['files'][0].endswith('a - 1.mp4'))
+        self.assertTrue(done['1']['error'].startswith('No video in this post'))
+        self.assertIn('Use my Chrome login', done['1']['error'])  # X hides some videos from logged-out visitors
+        self.assertNotIn('evil.com', open(self.log).read())
+
+    def test_resumed_download_counts_as_saved(self):
+        self.send('https://x.com/a/status/5')
+        while (m := read_message(self.p.stdout))['state'] in ('queued', 'downloading'):
+            pass
+        self.assertEqual(m['state'], 'saved')
+
+    def finish(self):
+        seen = []
+        while not seen or seen[-1]['state'] in ('queued', 'downloading'):
+            seen.append(read_message(self.p.stdout))
+        return seen
+
+    def test_no_login_hint_when_already_using_the_login(self):
+        write_message(self.p.stdin, {'type': 'download', 'useCookies': True,
+                                     'items': [{'id': '0', 'url': 'https://x.com/a/status/2'}]})
+        self.assertEqual(self.finish()[-1]['error'], 'No video in this post')
+
+    def test_post_details_are_sent_for_the_card(self):
+        self.send('https://x.com/a/status/8')
+        infos = [m['info'] for m in self.finish() if 'info' in m]
+        self.assertEqual(infos, [{'uploader': 'A', 'uploader_id': 'a', 'description': 'hello https://t.co/x',
+                                  'thumbnail': 'https://pbs.twimg.com/t.jpg', 'duration_string': '0:12'}])
+
+    def test_saved_video_with_an_unfollowed_card_link_counts_as_saved(self):
+        self.send('https://x.com/a/status/9')
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
+
+    def test_a_failed_video_is_not_hidden_by_a_later_card_error(self):
+        self.send('https://x.com/a/status/10')
+        last = self.finish()[-1]
+        self.assertEqual(last['state'], 'failed')
+        self.assertIn('HTTP Error 404', last['error'])
+
+    def attempts(self, n):
+        return open(self.log).read().split().count('https://x.com/a/status/%d' % n)
+
+    def test_a_dropped_connection_is_tried_once_more(self):
+        self.send('https://x.com/a/status/11')
+        seen = self.finish()
+        self.assertTrue(any(m.get('retrying') for m in seen))
+        self.assertEqual(seen[-1]['state'], 'saved')  # not "already taped": this batch saved it
+        self.assertEqual(self.attempts(11), 2)
+
+    def test_retry_gives_up_after_one_more_try(self):
+        self.send('https://x.com/a/status/12')
+        self.assertEqual(self.finish()[-1]['state'], 'failed')
+        self.assertEqual(self.attempts(12), 2)
+
+    def test_a_post_with_no_video_is_not_retried(self):
+        self.send('https://x.com/a/status/2')
+        self.finish()
+        self.assertEqual(self.attempts(2), 1)
+
+    def test_an_unexpected_error_fails_the_row_instead_of_hanging(self):
+        write_message(self.p.stdin, {'type': 'download', 'items': [{'id': '0', 'url': 'https://x.com/a/status/13'}]})
+        self.assertEqual(self.finish()[-1]['state'], 'failed')
+
+    def test_open_shows_only_the_videos_folder(self):
+        write_message(self.p.stdin, {'type': 'open', 'path': '/etc'})
+        for _ in range(100):
+            if os.path.exists(self.log + '.opened') and open(self.log + '.opened').read():
+                break
+            time.sleep(0.05)
+        self.assertEqual(open(self.log + '.opened').read().strip(), os.path.join(self.tmp.name, 'out'))
+
+    def test_a_live_broadcast_is_refused_with_a_reason(self):
+        self.send('https://x.com/a/status/15')
+        self.assertIn('Live', self.finish()[-1]['error'])
+
+    def test_a_live_card_does_not_hide_a_real_error(self):
+        self.send('https://x.com/a/status/16')
+        self.assertIn('404', self.finish()[-1]['error'])
+
+    def test_a_planted_symlink_is_not_followed(self):
+        target = os.path.join(self.tmp.name, 'precious'); open(target, 'w').write('keep me')
+        locks = os.path.join(ROOT, 'helper', '.locks'); os.makedirs(locks, exist_ok=True)
+        link = os.path.join(locks, '99001.lock')
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(target, link)
+        self.addCleanup(os.remove, link)
+        self.send('https://x.com/a/status/99001')
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
+        with open(target) as f:
+            self.assertEqual(f.read(), 'keep me')
+
+    def test_a_reused_lock_counts_as_new(self):
+        lock = os.path.join(ROOT, 'helper', '.locks', '88003.lock'); os.makedirs(os.path.dirname(lock), exist_ok=True)
+        write_message(self.p.stdin, {'type': 'ping'}); read_message(self.p.stdout)  # past its start-up clearing
+        open(lock, 'w').close(); os.utime(lock, (0, 0))
+        self.addCleanup(os.remove, lock)
+        self.send('https://x.com/a/status/88003')
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
+        self.assertLess(time.time() - os.path.getmtime(lock), 60)  # or clearing would remove a lock in use
+
+    def test_old_lock_files_are_cleared_at_start(self):
+        locks = os.path.join(ROOT, 'helper', '.locks'); os.makedirs(locks, exist_ok=True)
+        old, new = os.path.join(locks, '88001.lock'), os.path.join(locks, '88002.lock')
+        for path in (old, new):
+            open(path, 'w').close()
+        self.addCleanup(os.remove, new)
+        os.utime(old, (0, 0))
+        clear_old_locks()
+        self.assertEqual((os.path.exists(old), os.path.exists(new)), (False, True))
+
+    def test_the_helper_says_which_version_it_is(self):
+        write_message(self.p.stdin, {'type': 'ping'})
+        with open(os.path.join(ROOT, 'extension', 'state.js')) as f:
+            wanted = int(re.search(r'HELPER_VERSION = (\d+)', f.read())[1])
+        self.assertEqual(read_message(self.p.stdout)['version'], wanted)
+
+    def test_a_folder_that_cannot_open_does_not_stop_the_helper(self):
+        open(os.path.join(self.tmp.name, 'out'), 'w').close()  # a file where the folder should be
+        write_message(self.p.stdin, {'type': 'open'})
+        self.assertEqual(read_message(self.p.stdout)['type'], 'notice')
+        write_message(self.p.stdin, {'type': 'ping'})
+        self.assertEqual(read_message(self.p.stdout)['type'], 'ready')
+
+    def test_nonsense_messages_are_ignored(self):
+        for junk in ([1], {'type': 'download', 'items': None}, {'type': 'download', 'items': [None]}):
+            write_message(self.p.stdin, junk)
+        bad = b'{not json'
+        self.p.stdin.write(struct.pack('=I', len(bad)) + bad); self.p.stdin.flush()
+        write_message(self.p.stdin, {'type': 'ping'})
+        self.assertEqual(read_message(self.p.stdout)['type'], 'ready')
+
+    def test_the_same_post_is_never_downloaded_twice_at_once(self):
+        self.send('https://x.com/a/status/14', 'https://x.com/a/status/14')
+        done = 0
+        while done < 2:
+            done += read_message(self.p.stdout)['state'] == 'saved'
+        with open(self.log + '.times') as f:
+            self.assertEqual(f.read().split(), ['start', 'end', 'start', 'end'])
+
+    def named(self, post, name):
+        write_message(self.p.stdin, {'type': 'download', 'items': [{'id': post, 'url': 'https://x.com/a/status/' + post, 'name': name}]})
+        return self.finish()[-1]
+
+    def test_a_chosen_name_is_used(self):
+        last = self.named('771', 'Lagos sunset')
+        self.assertEqual([os.path.basename(f) for f in last['files']], ['Lagos sunset.mp4'])
+        self.assertTrue(os.path.exists(last['files'][0]))
+
+    def test_several_videos_are_numbered(self):
+        last = self.named('772', 'match')
+        self.assertEqual([os.path.basename(f) for f in last['files']], ['match #1.mp4', 'match #2.mp4'])
+
+    def test_a_taken_name_never_overwrites(self):
+        first = self.named('771', 'same')['files'][0]
+        second = self.named('773', 'same')['files'][0]
+        self.assertEqual(os.path.basename(second), 'same (2).mp4')
+        with open(first) as f:
+            self.assertIn('/771', f.read())
+
+    def test_a_name_cannot_leave_the_folder(self):
+        out = os.path.join(self.tmp.name, 'out')
+        for bad in ('../../escape', '/etc/passwd', '.hidden', 'a\x00b', 'x' * 400, '%(id)s'):
+            path = self.named('771', bad)['files'][0]
+            self.assertEqual(os.path.dirname(path), out, bad)
+            self.assertFalse(os.path.basename(path).startswith('.'), bad)
+
+    def in_folder(self):
+        return sorted(n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if not n.startswith('.'))
+
+    def test_a_renamed_post_is_not_downloaded_again(self):
+        first = self.named('771', 'Holiday')
+        again = self.named('771', 'Holiday')
+        plain = self.named('771', None)
+        self.assertEqual([m['state'] for m in (first, again, plain)], ['saved', 'skipped', 'skipped'])
+        self.assertEqual(plain['files'], first['files'])
+        self.assertEqual(plain['info']['uploader'], 'A')  # the tape still shows whose post it is
+        self.assertEqual(self.in_folder(), ['Holiday.mp4'])
+        self.assertEqual(self.attempts(771), 1)
+
+    def test_a_saved_post_can_be_given_another_name(self):
+        self.named('772', 'match')
+        self.assertEqual(self.named('772', 'final')['state'], 'skipped')
+        self.assertEqual(self.in_folder(), ['final #1.mp4', 'final #2.mp4'])
+        self.assertEqual(self.named('772', None)['state'], 'skipped')
+        self.assertEqual(self.attempts(772), 1)
+
+    def test_a_deleted_video_is_downloaded_again(self):
+        os.remove(self.named('771', 'Holiday')['files'][0])
+        self.assertEqual(self.named('771', 'Holiday')['state'], 'saved')
+        self.assertEqual(self.attempts(771), 2)
+
+    def test_a_damaged_record_is_ignored(self):
+        self.named('771', 'Holiday')
+        record = [n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if n.startswith('.')]
+        self.assertEqual(len(record), 1)
+        with open(os.path.join(self.tmp.name, 'out', record[0]), 'a') as f:
+            f.write('{broken\n[1]\n{"id": "771", "files": ["../../etc/passwd"]}\n')
+        again = self.named('771', 'Holiday')
+        self.assertEqual(again['state'], 'skipped')
+        self.assertTrue(again['files'][0].endswith('/out/Holiday.mp4'))
+
+    def test_a_post_that_was_partly_live_is_checked_again(self):
+        self.named('773', 'game')
+        self.assertEqual(self.named('773', 'game')['state'], 'skipped')
+        self.assertEqual(self.named('773', None)['state'], 'skipped')
+        self.assertEqual(self.attempts(773), 3)
+        self.assertEqual(self.in_folder(), ['game.mp4'])
+
+    def read_file(self, name):
+        with open(os.path.join(self.tmp.name, 'out', name)) as f:
+            return f.read()
+
+    def test_a_name_reused_by_another_post_is_not_mistaken_for_the_first(self):
+        os.remove(self.named('771', 'clip')['files'][0])
+        self.named('774', 'Clip')
+        again = self.named('771', 'beach')
+        self.assertEqual(again['state'], 'saved')
+        self.assertIn('/771', self.read_file('beach.mp4'))
+        self.assertIn('/774', self.read_file('Clip.mp4'))
+
+    def test_only_the_missing_video_of_a_post_is_fetched(self):
+        self.named('772', 'match')
+        os.remove(os.path.join(self.tmp.name, 'out', 'match #1.mp4'))
+        self.assertEqual(self.named('772', None)['state'], 'saved')
+        self.assertEqual(self.in_folder(), ['match #1.mp4', 'match #2.mp4'])
+        self.assertIn('v #1', self.read_file('match #1.mp4'))
+        self.assertIn('v #2', self.read_file('match #2.mp4'))
+
+    def test_names_survive_a_failed_second_try(self):
+        self.named('775', 'match')
+        os.remove(os.path.join(self.tmp.name, 'out', 'match #1.mp4'))
+        self.assertEqual(self.named('775', None)['state'], 'failed')
+        for _ in range(40):  # the names go back just after the failure is reported
+            if 'match #2.mp4' in self.in_folder():
+                break
+            time.sleep(0.05)
+        self.assertIn('match #2.mp4', self.in_folder())
+        self.assertIn('v #2', self.read_file('match #2.mp4'))
+
+    def test_a_record_cut_off_mid_line_does_not_spoil_the_next(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        with open(os.path.join(out, '.saved.jsonl'), 'w') as f:
+            f.write('{"id": "9", "fi')
+        self.named('771', 'Holiday')
+        self.assertEqual(self.named('771', 'Holiday')['state'], 'skipped')
+
+    def test_a_symlinked_record_is_neither_read_nor_written(self):
+        out, outside = os.path.join(self.tmp.name, 'out'), os.path.join(self.tmp.name, 'outside')
+        os.makedirs(out)
+        line = '{"id": "771", "files": ["x.mp4"], "info": {}}\n'
+        for path, text in ((outside, line), (os.path.join(out, 'x.mp4'), '')):
+            with open(path, 'w') as f:
+                f.write(text)
+        os.symlink(outside, os.path.join(out, '.saved.jsonl'))
+        self.assertEqual(self.named('771', None)['state'], 'saved')
+        with open(outside) as f:
+            self.assertEqual(f.read(), line)
+
+    def test_a_typed_extension_is_not_doubled(self):
+        self.assertEqual(os.path.basename(self.named('771', 'clip.MP4')['files'][0]), 'clip.mp4')
+
+    def until_quiet(self):
+        """Everything the helper sends until it has been silent for a while."""
+        seen = []
+
+        def listen():
+            while (m := read_message(self.p.stdout)) is not None:
+                seen.append(m)
+        threading.Thread(target=listen, daemon=True).start()
+        before = -1
+        while len(seen) != before:
+            before = len(seen)
+            time.sleep(0.5)
+        return seen
+
+    def big_video(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        with open(os.path.join(out, 'big.mp4'), 'wb') as f:
+            f.truncate(40 * 1024 * 1024)
+        write_message(self.p.stdin, {'type': 'read', 'name': 'big.mp4', 'token': 1})
+        return out
+
+    def test_a_newer_video_stops_the_older_one_being_sent(self):
+        with open(os.path.join(self.big_video(), 'small.mp4'), 'w') as f:
+            f.write('hello')
+        write_message(self.p.stdin, {'type': 'read', 'name': 'small.mp4', 'token': 2})
+        time.sleep(0.3)
+        tokens = [m['token'] for m in self.until_quiet()]
+        self.assertEqual(tokens.count(2), 1)
+        self.assertLess(tokens.count(1), 10)  # of 80
+
+    def test_sending_can_be_stopped(self):
+        self.big_video()
+        write_message(self.p.stdin, {'type': 'stop'})
+        time.sleep(0.3)
+        self.assertLess(len(self.until_quiet()), 10)
+
+    def test_saved_audio_plays_and_other_files_say_why_not(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        for name in ('space.m4a', 'odd.mkv'):
+            with open(os.path.join(out, name), 'w') as f:
+                f.write('hello')
+        self.assertEqual(self.read_back('space.m4a'), b'hello')
+        refused = self.read_back('odd.mkv')
+        self.assertEqual(refused['token'], 7)
+        self.assertNotIn('no longer', refused['error'])
+
+    def read_back(self, name):
+        write_message(self.p.stdin, {'type': 'read', 'name': name, 'token': 7})
+        data = b''
+        while True:
+            m = read_message(self.p.stdout)
+            if m['type'] != 'chunk':
+                return m
+            self.assertEqual(m['token'], 7)
+            data += base64.b64decode(m['data'])
+            if m['last']:
+                return data
+
+    def test_a_saved_video_is_sent_back_in_pieces(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        content = os.urandom(1_300_000)
+        with open(os.path.join(out, 'big.mp4'), 'wb') as f:
+            f.write(content)
+        self.assertEqual(self.read_back('big.mp4'), content)
+
+    def test_only_videos_in_the_folder_can_be_read(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        secret = os.path.join(self.tmp.name, 'secret.mp4'); open(secret, 'w').write('no')
+        os.symlink(secret, os.path.join(out, 'link.mp4'))
+        open(os.path.join(out, 'notes.txt'), 'w').write('no')
+        for name in ('../secret.mp4', secret, 'link.mp4', 'notes.txt', 'gone.mp4', None):
+            self.assertEqual(self.read_back(name)['type'], 'notice', name)
+
+    def test_nonzero_exit_is_a_failure(self):
+        self.send('https://x.com/a/status/6')
+        self.assertEqual(self.finish()[-1]['state'], 'failed')
+
+    def test_every_saved_video_is_reported(self):
+        self.send('https://x.com/a/status/7')
+        last = self.finish()[-1]
+        self.assertEqual([os.path.basename(f) for f in last['files']], ['m - 1.mp4', 'm - 2.mp4'])
+
+    def test_percent_never_goes_back_within_a_part(self):
+        self.send('https://x.com/a/status/7')
+        seen = [(m['part'], m['percent']) for m in self.finish() if m['state'] == 'downloading' and 'part' in m]
+        self.assertEqual(seen, [(1, 60.0), (1, 60.0), (2, 10.0)])
+
+    def test_two_at_a_time(self):
+        self.send(*['https://x.com/a/status/4%d' % n for n in range(3)])
+        time.sleep(1)
+        self.assertEqual(len(open(self.log).read().split()), 2)
+        self.p.stdin.close(); self.p.wait(timeout=10)
+
+    def test_sigterm_kills_downloads(self):
+        self.send('https://x.com/a/status/4')
+        for _ in range(100):
+            if os.path.exists(self.pid) and open(self.pid).read():
+                break
+            time.sleep(0.05)
+        pid = int(open(self.pid).read())
+        self.p.send_signal(signal.SIGTERM)
+        self.p.wait(timeout=10)
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_closing_stdin_kills_downloads(self):
+        self.send('https://x.com/a/status/4')
+        for _ in range(100):
+            if os.path.exists(self.pid) and open(self.pid).read():
+                break
+            time.sleep(0.05)
+        pid = int(open(self.pid).read())
+        self.p.stdin.close()
+        self.p.wait(timeout=10)
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+if __name__ == '__main__':
+    unittest.main()
