@@ -99,7 +99,7 @@ try {
         Get-ChildItem -LiteralPath $app -Directory -Filter 'runtime-*' |
             Where-Object { $_.Name -ne $new -and $_.LastWriteTime -lt (Get-Date).AddHours(-1) -and -not $running.Contains("\$($_.Name)\") } |
             Remove-Item -Recurse -Force
-    } catch { }  # left for next time
+    } catch { }
 
     Write-Host "Tape Deck's helper is ready. Next, in Chrome: open chrome://extensions and reload Tape Deck."
     Write-Host 'First time? Turn on Developer mode there, click Load unpacked and choose this folder:'

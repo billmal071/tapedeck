@@ -234,7 +234,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg', 'settings=nul'):
             self.assertIn(option, updates[1])
         with open(os.path.join(first, 'python', 'pip.log')) as f:
-            self.assertEqual(len(f.read().splitlines()), 1)  # the one in use was left as it was
+            self.assertEqual(len(f.read().splitlines()), 1)
         self.works()
 
     def test_an_open_tape_deck_tab_survives_an_update(self):
