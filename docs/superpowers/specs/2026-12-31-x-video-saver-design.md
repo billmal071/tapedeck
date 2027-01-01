@@ -37,3 +37,6 @@ The goal is now any video from social media. TikTok and Instagram come first; ot
 - Post ids carry the site's name (`tiktok:123`), except X, so older records still match.
 - Instagram needs a Python that can read XML. Homebrew's can be too new for the installed macOS, so the installer picks a `yt-dlp` that works and says what to do when there is none.
 - Left out for now: stories, profiles, live broadcasts, slideshows and Instagram `/share/` links.
+
+## Renamed 2027-01-01: Tape Deck
+The app covers more than X now, so it is called Tape Deck and saves to `~/Downloads/Tape Deck`. The installer moves the old folder across. The internal name Chrome uses for the helper (`dev.godofshinobi.xvs`) stays, because nobody sees it and changing it would break installed copies.

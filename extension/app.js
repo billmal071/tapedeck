@@ -214,7 +214,7 @@ function finishBatch() {
   if (!batch.size || isBusy(rows)) return;
   const finished = new Map(batch);
   batch.clear();
-  chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon128.png', title: 'X Video Saver', message: batchNews(finished) });
+  chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon128.png', title: 'Tape Deck', message: batchNews(finished) });
 }
 
 function updateButton() {

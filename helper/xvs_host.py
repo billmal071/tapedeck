@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Messaging host for X Video Saver: runs yt-dlp for the extension."""
+"""Native Messaging host for Tape Deck: runs yt-dlp for the extension."""
 import base64, fcntl, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
@@ -24,7 +24,7 @@ CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
-VERSION = 7  # must match HELPER_VERSION in extension/state.js
+VERSION = 8  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -421,7 +421,7 @@ def handle(msg, pool, out_dir):
 def main():
     signal.signal(signal.SIGTERM, shutdown)
     clear_old_locks()
-    out_dir = os.environ.get('XVS_DIR') or os.path.expanduser('~/Downloads/X Videos')
+    out_dir = os.environ.get('XVS_DIR') or os.path.expanduser('~/Downloads/Tape Deck')
     pool = ThreadPoolExecutor(2)
     while True:
         try:

@@ -40,7 +40,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:7}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:8}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -61,7 +61,7 @@ class PageTest(unittest.TestCase):
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:7}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:8}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -79,7 +79,7 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:7});
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:8});
             const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
@@ -189,7 +189,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:7}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:8}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')

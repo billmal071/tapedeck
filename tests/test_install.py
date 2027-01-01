@@ -31,6 +31,39 @@ class InstallTest(unittest.TestCase):
             self.assertTrue(reply['ytdlp'])
             self.assertTrue(reply['ffmpeg'])
 
+    def install_over(self, home):
+        return subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], check=True, capture_output=True, text=True,
+                              env=dict(os.environ, HOME=home)).stdout
+
+    def put(self, *path):
+        os.makedirs(os.path.join(*path[:-1]), exist_ok=True)
+        with open(os.path.join(*path), 'w') as f:
+            f.write(path[-1])
+
+    def test_videos_and_helper_from_before_the_rename_move_over(self):
+        with tempfile.TemporaryDirectory() as home:
+            old_app = os.path.join(home, *(('Library', 'Application Support', 'X Video Saver') if sys.platform == 'darwin' else ('.local', 'share', 'x-video-saver')))
+            for name in ('xvs_host.py', 'run.sh'):
+                self.put(old_app, name)
+            self.put(old_app, '.locks', '1.lock')
+            for name in ('a.mp4', '.saved.jsonl'):
+                self.put(home, 'Downloads', 'X Videos', name)
+            self.assertIn('Downloads/Tape Deck', self.install_over(home))
+            self.assertEqual(os.listdir(os.path.join(home, 'Downloads')), ['Tape Deck'])
+            self.assertEqual(sorted(os.listdir(os.path.join(home, 'Downloads', 'Tape Deck'))), ['.saved.jsonl', 'a.mp4'])
+            self.assertFalse(os.path.exists(old_app))
+
+    def test_nothing_is_merged_or_deleted_when_both_folders_exist(self):
+        with tempfile.TemporaryDirectory() as home:
+            old_app = os.path.join(home, *(('Library', 'Application Support', 'X Video Saver') if sys.platform == 'darwin' else ('.local', 'share', 'x-video-saver')))
+            self.put(old_app, 'mine.txt')
+            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
+            self.put(home, 'Downloads', 'Tape Deck', 'b.mp4')
+            self.assertIn('X Videos', self.install_over(home))
+            self.assertEqual(os.listdir(os.path.join(home, 'Downloads', 'X Videos')), ['a.mp4'])
+            self.assertEqual(os.listdir(os.path.join(home, 'Downloads', 'Tape Deck')), ['b.mp4'])
+            self.assertEqual(os.listdir(old_app), ['mine.txt'])
+
     def install_with(self, *pythons, path=os.environ['PATH']):
         """Runs the installer with one fake yt-dlp per given Python, and returns its output and the PATH it chose."""
         with tempfile.TemporaryDirectory() as home:
@@ -46,7 +79,7 @@ class InstallTest(unittest.TestCase):
                 os.chmod(f.name, 0o755)
             done = subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], capture_output=True, text=True, check=True,
                                   env=dict(os.environ, HOME=home, PATH=os.pathsep.join(dirs + [path])))
-            app = 'Library/Application Support/X Video Saver' if sys.platform == 'darwin' else '.local/share/x-video-saver'
+            app = 'Library/Application Support/Tape Deck' if sys.platform == 'darwin' else '.local/share/tape-deck'
             with open(os.path.join(home, app, 'run.sh')) as f:
                 return done.stdout + done.stderr, f.read().replace('\\', '').split('PATH=')[1].split(':')[0].split('/')[-1]
 
