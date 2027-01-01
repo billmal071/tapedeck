@@ -29,7 +29,8 @@
   </header>
 
   <section class="demo" aria-labelledby="try">
-    <h2 id="try">Try it here. Press the yellow button.</h2>
+    <h2 id="try">Try it here. <span hidden>Press the yellow button.</span></h2>
+    <noscript><p class="lead">The demo needs JavaScript, which is switched off in this browser.</p></noscript>
     <iframe id="demo" src="demo/" title="Tape Deck, demo version"></iframe>
   </section>
 
@@ -37,7 +38,7 @@
     <section id="install" class="leaflet" aria-labelledby="install-title">
       <div class="front">
         <h2 id="install-title">Setting up your Tape Deck</h2>
-        <p>You need Google Chrome and about 250 MB of space. Allow five minutes, most of it waiting.</p>
+        <p>You need Google Chrome and about 500 MB of free space. Allow five minutes, most of it waiting.</p>
         <fieldset>
           <legend>Your computer</legend>
           <label><input type="radio" name="system" id="mac" checked><span>Mac</span></label>
@@ -52,9 +53,9 @@
           <p class="mac">Press <kbd>⌘</kbd> and <kbd>Space</kbd>, type <b>Terminal</b> and press <kbd>Return</kbd>. Paste this line there and press <kbd>Return</kbd>.</p>
           <p class="windows">Press the <kbd>Windows</kbd> key, type <b>PowerShell</b> and press <kbd>Enter</kbd>. Paste this line there and press <kbd>Enter</kbd>.</p>
           <p class="linux">Open a terminal, paste this line and press <kbd>Enter</kbd>.</p>
-          <div class="line mac linux"><code>curl -fsSL https://tapedeck.godofshinobi.dev<wbr>/install.sh | bash</code><button type="button">Copy</button></div>
-          <div class="line windows"><code>irm https://tapedeck.godofshinobi.dev<wbr>/install.ps1 | iex</code><button type="button">Copy</button></div>
-          <p>It makes a folder called <b>Tape Deck for Chrome</b> and opens it. Leave that folder where it is.</p>
+          <div class="line mac linux"><code>curl -fsSL https://tapedeck.godofshinobi.dev<wbr>/install.sh | bash</code><button type="button" hidden>Copy</button></div>
+          <div class="line windows"><code>irm https://tapedeck.godofshinobi.dev<wbr>/install.ps1 | iex</code><button type="button" hidden>Copy</button></div>
+          <p>It makes a folder called <b>Tape Deck for Chrome</b> and shows you where it is. Leave it there.</p>
         </li>
         <li>
           <svg viewBox="0 0 240 150" aria-hidden="true"><rect x="22" y="18" width="196" height="114" rx="10"/><path d="M22 46h196"/><rect x="34" y="26" width="120" height="13" rx="6.5"/><path d="M36 66h60M36 84h44"/><rect class="lit" x="160" y="58" width="44" height="22" rx="11"/><circle cx="193" cy="69" r="7"/></svg>
@@ -72,7 +73,7 @@
           <p>Click the puzzle piece beside the address bar and pin Tape Deck. Click its cassette, paste a link and press <b>Download</b>.</p>
         </li>
       </ol>
-      <p class="why">Tape Deck is not in the Chrome Web Store yet, which is why this takes a few steps. The installer adds a small helper that does the saving, built on <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>. It stays in its own folder and needs no admin password.</p>
+      <p class="why">Tape Deck is not in the Chrome Web Store yet, which is why this takes a few steps. The installer adds a small helper that does the saving, built on <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>. It stays in your own user account and needs no admin password.</p>
     </section>
 
     <section class="stack" aria-labelledby="records">

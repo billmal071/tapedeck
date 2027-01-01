@@ -27,5 +27,6 @@ change(`${out}/demo/index.html`, '<link rel="stylesheet" href="app.css">', '<lin
 change(`${out}/demo/index.html`, '<script type="module" src="app.js">', '<script src="demo.js"></script>\n  <script type="module" src="app.js">');
 change(`${out}/demo/state.js`, 'const PICTURES = /^https:', 'const PICTURES = /^\\.\\.\\/clips\\/|^https:');
 
+writeFileSync(`${out}/commit.txt`, `${process.env.GITHUB_SHA ?? 'not published'}\n`); // so that public-install.yml knows what is online
 execFileSync('tar', ['-czf', `${out}/tape-deck.tar.gz`, '--exclude', '__pycache__', '--exclude', '.locks', '--exclude', '.logins', '-C', root, 'extension', 'helper'],
   { env: { ...process.env, COPYFILE_DISABLE: '1' } });

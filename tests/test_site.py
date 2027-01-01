@@ -1,9 +1,10 @@
 """Builds the website, and runs the installer it offers against stand-ins for the network."""
-import json, os, re, shutil, subprocess, sys, tarfile, tempfile, unittest
+import functools, http.server, json, os, re, subprocess, sys, tarfile, tempfile, threading, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_install import APP, ROOT, current, installed, program  # noqa: E402
 import test_install_windows as windows  # noqa: E402
+from test_page import CHROME  # noqa: E402
 
 SITE = os.path.join(ROOT, '_site')
 FOLDER = 'Tape Deck for Chrome'
@@ -45,12 +46,84 @@ class SiteTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(SITE, name)))
 
 
+class WithSteps(http.server.SimpleHTTPRequestHandler):
+    """The website, with our steps added to each page."""
+    def do_GET(self):
+        path = os.path.join(SITE, self.path.lstrip('/'))
+        if self.path == '/steps.js':
+            body, kind = self.server.steps.encode(), 'text/javascript'
+        elif path.endswith('.html'):
+            with open(path, 'rb') as f:
+                body, kind = f.read().replace(b'</body>', b'<script src="/steps.js"></script></body>'), 'text/html'
+        else:
+            return super().do_GET()
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+@unittest.skipUnless(CHROME, 'needs Google Chrome')
+class InChromeTest(unittest.TestCase):
+    def run_page(self, page, steps):
+        with http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(WithSteps, directory=SITE)) as server:
+            server.steps = """(async () => {
+                if (parent !== window) return; // the demo inside the page
+                const $ = (id) => document.getElementById(id), r = [], ok = (name, good) => r.push((good ? 'ok ' : 'FAIL ') + name);
+                const until = async (good) => { for (let i = 0; i < 600 && !good(); i++) await new Promise((f) => setTimeout(f, 50)); return good(); };
+                try { %s } catch (e) { r.push('FAIL threw ' + e.message); }
+                document.documentElement.dataset.result = r.join('|');
+            })()""" % steps
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--disable-features=MacAppCodeSignClone', '--virtual-time-budget=60000',
+                                  '--dump-dom', f'http://127.0.0.1:{server.server_port}/{page}'], capture_output=True, encoding='utf-8', timeout=90).stdout
+            server.shutdown()
+        found = re.search(r'data-result="([^"]*)"', dom)
+        self.assertTrue(found, 'the page did not finish')
+        self.assertFalse([x for x in found[1].split('|') if not x.startswith('ok ')], found[1])
+
+    def test_the_demo_saves_its_three_tapes_and_plays_one(self):
+        self.run_page('demo/index.html', """
+            ok('ready', await until(() => !$('go').disabled));
+            $('cookies').click(); await until(() => $('cookies').checked);
+            $('go').click();
+            ok('leaving is not questioned', dispatchEvent(new Event('beforeunload', { cancelable: true })));
+            ok('three saved', await until(() => document.querySelectorAll('#rows .saved').length === 3));
+            ok('the login stays on', $('cookies').checked); ok('nothing to complain about: ' + $('notice').textContent, !$('notice').textContent);
+            document.querySelector('#rows .saved .watch').click();
+            ok('plays', await until(() => $('tv-video').src.startsWith('blob:')));""")
+
+    def test_the_page_picks_the_right_system_copies_the_line_and_fits_the_demo(self):
+        system = {'darwin': 'mac', 'win32': 'windows'}.get(sys.platform, 'linux')
+        self.run_page('index.html', """
+            ok('system', await until(() => $('%s').checked));
+            ok('the demo fits', await until(() => parseInt($('demo').style.height) > 300));
+            const button = document.querySelector('.line button'); ok('there to press', !button.hidden); button.click();
+            ok('copied: ' + button.textContent, await until(() => /Copied|Selected/.test(button.textContent)));
+            ok('invites', !$('try').querySelector('[hidden]'));""" % system)
+
+    def test_nothing_is_offered_that_needs_javascript_when_there_is_none(self):
+        with open(os.path.join(SITE, 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        self.assertEqual(set(re.findall(r'<button type="button"([^>]*)>Copy', html)), {' hidden'})
+        self.assertIn('<span hidden>Press the yellow button.</span>', html)
+        self.assertIn('<noscript>', html)
+
+
 @unittest.skipIf(windows.WINDOWS, 'install.sh is for Mac and Linux')
 class InstallLineTest(unittest.TestCase):
-    def install(self, home, tools, check=True):
-        with open(os.path.join(SITE, 'install.sh'), 'rb') as script:  # the way `curl ... | bash` runs it
-            return subprocess.run(['bash'], stdin=script, check=check, capture_output=True, text=True, timeout=60,
-                                  env={'HOME': home, 'PATH': f'{tools}:/usr/bin:/bin:/usr/sbin:/sbin'})
+    def install(self, home, tools, check=True, script=None):
+        if script is None:
+            with open(os.path.join(SITE, 'install.sh'), encoding='utf-8') as f:
+                script = f.read()
+        done = subprocess.run(['bash'], input=script, check=check, capture_output=True, text=True, timeout=60,  # the way `curl ... | bash` runs it
+                              env={'HOME': home, 'PATH': f'{tools}:/usr/bin:/bin:/usr/sbin:/sbin'})
+        self.assertEqual(os.listdir(os.path.join(tools, 'temporary')), [])
+        return done
 
     def computer(self, download=os.path.join(SITE, 'tape-deck.tar.gz')):
         home, tools = tempfile.TemporaryDirectory(suffix=' of someone'), tempfile.TemporaryDirectory()
@@ -59,6 +132,9 @@ class InstallLineTest(unittest.TestCase):
         program(os.path.join(tools.name, 'curl'), f'#!/bin/sh\necho "$*" >> {tools.name}/asked\nwhile [ "$1" != -o ]; do shift; done\ncp "{download}" "$2"\n')
         for name in ('open', 'xdg-open'):
             program(os.path.join(tools.name, name), f'#!/bin/sh\necho "$*" > {tools.name}/opened\n')
+        # A Mac's mktemp does not look at TMPDIR, and we want to see what is left behind.
+        os.mkdir(os.path.join(tools.name, 'temporary'))
+        program(os.path.join(tools.name, 'mktemp'), f'#!/bin/sh\n[ "$*" = -d ] && set -- -d {tools.name}/temporary/XXXXXX\nexec /usr/bin/mktemp "$@"\n')
         return home.name, tools.name
 
     def test_one_line_sets_everything_up_and_again_updates_it(self):
@@ -72,10 +148,14 @@ class InstallLineTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(folder, 'extension')))
             self.assertTrue(os.path.exists(os.path.join(home, APP, 'run.sh')))
             os.remove(os.path.join(folder, 'app.js'))  # the second run must bring it back
-            program(os.path.join(folder, 'left-over.js'), '')
+            program(os.path.join(folder, 'links.js'), 'old')
+            program(os.path.join(folder, 'my holiday.mp4'), 'mine')
         self.install(home, tools)
         self.assertTrue(os.path.exists(os.path.join(folder, 'app.js')))
-        self.assertFalse(os.path.exists(os.path.join(folder, 'left-over.js')))
+        with open(os.path.join(folder, 'links.js')) as new, open(os.path.join(ROOT, 'extension', 'links.js')) as ours:
+            self.assertEqual(new.read(), ours.read())
+        with open(os.path.join(folder, 'my holiday.mp4')) as f:
+            self.assertEqual(f.read(), 'mine')
         with open(os.path.join(tools, 'opened')) as f:
             self.assertIn(home, f.read())
         with open(os.path.join(tools, 'asked')) as f:
@@ -92,10 +172,48 @@ class InstallLineTest(unittest.TestCase):
     def test_a_failed_update_keeps_the_extension_that_worked(self):
         home, tools = self.computer()
         self.install(home, tools)
+        os.remove(os.path.join(home, FOLDER, 'app.js'))  # shows whether the extension was replaced
         program(current(home, 'python', 'bin', 'python3.fail'), '')
         done = self.install(home, tools, check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertTrue(os.path.exists(os.path.join(home, FOLDER, 'manifest.json')))
+        self.assertFalse(os.path.exists(os.path.join(home, FOLDER, 'app.js')))
+
+    def test_a_folder_that_cannot_be_changed_is_noticed_before_anything_is(self):
+        home, tools = self.computer()
+        self.install(home, tools)
+        before, folder = current(home), os.path.join(home, FOLDER)
+        os.chmod(folder, 0o500)
+        try:
+            done = self.install(home, tools, check=False)
+        finally:
+            os.chmod(folder, 0o700)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Nothing was changed', done.stderr)
+        self.assertNotIn('ready', done.stdout)
+        self.assertEqual(current(home), before)
+
+    def test_an_extension_that_cannot_be_copied_is_explained(self):
+        home, tools = self.computer()
+        program(os.path.join(tools, 'cp'), '#!/bin/sh\ncase "$*" in *"Tape Deck for Chrome"*) exit 1 ;; esac\nexec /bin/cp "$@"\n')
+        done = self.install(home, tools, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('run this again', done.stderr)
+
+    def test_not_being_able_to_show_the_folder_is_no_failure(self):
+        home, tools = self.computer()
+        for name in ('open', 'xdg-open'):
+            program(os.path.join(tools, name), '#!/bin/sh\necho no screen >&2; exit 1\n')
+        self.assertNotIn('no screen', self.install(home, tools).stderr)
+
+    def test_a_script_cut_off_on_the_way_does_nothing(self):
+        home, tools = self.computer()
+        with open(os.path.join(SITE, 'install.sh'), encoding='utf-8') as f:
+            lines = f.read().splitlines(keepends=True)
+        for end in range(1, len(lines)):
+            self.install(home, tools, check=False, script=''.join(lines[:end]))
+            self.assertFalse(os.path.exists(os.path.join(tools, 'asked')), f'line {end}')
+        self.assertFalse(os.path.exists(os.path.join(home, FOLDER)))
 
     def test_half_a_download_changes_nothing(self):
         with tempfile.NamedTemporaryFile() as half:
@@ -154,11 +272,17 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
             self.assertIn('still here', done.stdout)  # it must not close the window it was pasted into
             self.assertIn(FOLDER, done.stdout)
             self.assertTrue(os.path.exists(os.path.join(self.folder, 'app.js')))
-            self.assertFalse(os.path.exists(os.path.join(self.folder, 'left-over.js')))
+            self.assertGreater(os.path.getsize(os.path.join(self.folder, 'links.js')), 100)
+            self.assertEqual(sorted(os.listdir(os.path.join(self.folder, 'icons'))), sorted(os.listdir(os.path.join(ROOT, 'extension', 'icons'))))
             self.assertTrue(windows.registered())
             self.nothing_is_left_over()
             os.remove(os.path.join(self.folder, 'app.js'))  # the second run must bring it back
-            open(os.path.join(self.folder, 'left-over.js'), 'w').close()
+            for name in ('links.js', 'my holiday.mp4'):
+                with open(os.path.join(self.folder, name), 'w') as f:
+                    f.write('mine')
+        self.install()
+        with open(os.path.join(self.folder, 'my holiday.mp4')) as f:
+            self.assertEqual(f.read(), 'mine')
         with open(os.path.join(self.tools, 'asked')) as f:
             self.assertIn('https://tapedeck.godofshinobi.dev/tape-deck.tar.gz', f.read())
 

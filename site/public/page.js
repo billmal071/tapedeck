@@ -4,7 +4,9 @@ if (/Android|iPhone|iPad/i.test(platform) || (/Mac/.test(platform) && navigator.
 else if (/Win/.test(platform)) document.getElementById('windows').checked = true;
 else if (/Linux|X11/.test(platform)) document.getElementById('linux').checked = true;
 
+document.querySelector('#try span').hidden = false;
 for (const button of document.querySelectorAll('.line button')) {
+  button.hidden = false;
   button.addEventListener('click', async () => {
     const code = button.previousElementSibling;
     try {

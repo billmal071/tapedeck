@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,6 +24,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - name: Wait until this version is online
+        shell: bash
+        run: |
+          for _ in $(seq 60); do
+            if [ "$(curl -fsS https://tapedeck.godofshinobi.dev/commit.txt)" = "$GITHUB_SHA" ]; then exit; fi
+            sleep 15
+          done
+          echo "The website still has another version." >&2
+          exit 1
       - name: Run the line for Mac and Linux
         if: runner.os != 'Windows'
         shell: bash

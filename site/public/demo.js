@@ -54,7 +54,11 @@
     open() { tell({ type: 'notice', error: 'Once installed, this opens your videos folder.' }); },
   };
 
+  // The real app asks before closing while it records. Here there is nothing to lose.
+  addEventListener('beforeunload', (event) => event.stopImmediatePropagation());
+
   const stored = {};
+  let shared = false;
   window.chrome = {
     runtime: {
       connectNative: () => ({
@@ -64,7 +68,12 @@
       }),
     },
     storage: { local: { get: (keys, done) => setTimeout(() => done(stored)), set: (more) => Object.assign(stored, more) } },
-    permissions: { contains: async () => false, request: async () => true, remove: async () => true, onRemoved: { addListener() {} } },
+    permissions: {
+      contains: async () => shared,
+      request: async () => { shared = true; return true; },
+      remove: async () => { shared = false; return true; },
+      onRemoved: { addListener() {} },
+    },
     cookies: { getAll: async () => [] },
     notifications: { create() {} },
   };

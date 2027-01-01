@@ -161,7 +161,7 @@ try {
     }
     if ($new -and -not $switched) {
         Remove-Item -LiteralPath "$app\$new" -Recurse -Force -ErrorAction SilentlyContinue
-        if (-not (Get-ChildItem -LiteralPath $app -Force)) { Remove-Item -LiteralPath $app }
+        if ((Test-Path -LiteralPath $app) -and -not (Get-ChildItem -LiteralPath $app -Force)) { Remove-Item -LiteralPath $app }
     }
 }
 if ($failed) { exit 1 }

@@ -2,7 +2,7 @@
 
 For GitHub's throwaway computers (.github/workflows/public-install.yml): it uses the real home folder.
 """
-import json, os, sys, tempfile, unittest
+import os, sys, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT)
@@ -19,12 +19,16 @@ class PublicInstallTest(real_install.RealInstallTest):
         cls.registration = windows.registered() if windows.WINDOWS else os.path.expanduser(chrome + '/NativeMessagingHosts/dev.godofshinobi.xvs.json')
         cls.look()
 
-    def test_the_extension_is_the_one_in_this_repository(self):
-        both = []
-        for folder in (os.path.expanduser('~/Tape Deck for Chrome'), os.path.join(ROOT, 'extension')):
-            with open(os.path.join(folder, 'manifest.json'), encoding='utf-8') as f:
-                both.append(json.load(f))
-        self.assertEqual(*both)
+    def test_it_is_the_version_in_this_repository(self):
+        def content(*path):
+            with open(os.path.join(*path), 'rb') as f:
+                return f.read().replace(b'\r\n', b'\n')  # git may change line endings on Windows
+
+        ours = os.path.join(ROOT, 'extension')
+        for folder, _, names in os.walk(ours):
+            for path in (os.path.relpath(os.path.join(folder, name), ours) for name in names):
+                self.assertEqual(content(os.path.expanduser('~/Tape Deck for Chrome'), path), content(ours, path), path)
+        self.assertEqual(content(self.runtime, 'xvs_host.py'), content(ROOT, 'helper', 'xvs_host.py'))
 
 
 if __name__ == '__main__':

@@ -20,6 +20,8 @@ To remove it, take it out of `chrome://extensions` and delete its folder, and th
 - **Windows:** paste `%LOCALAPPDATA%` in the address bar of File Explorer and delete the `Tape Deck` folder there.
 - **Linux:** `~/.local/share/tape-deck`.
 
+A note telling Chrome where the helper was stays behind, and does nothing without it. It is called `dev.godofshinobi.xvs`, in Chrome's `NativeMessagingHosts` folder, or in the registry on Windows.
+
 ## Use
 Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Tape Deck` in your Downloads folder. Keep the tab open until they finish.
 
@@ -38,7 +40,7 @@ Posts on X, videos on TikTok (short links too), and posts and reels on Instagram
 
 `python3 -m unittest tests.real_install` installs for real in a temporary folder, saves a video made on the spot and starts the helper from Chrome. GitHub runs all of these on Linux, Windows and a Mac for every pull request.
 
-What reaches `main` is tested again and published to the website. Then, and every Monday, the public install line is tried on all three.
+What reaches `main` is tested again and published to the website. Then, and every Monday, the public install line is tried on all three. GitHub pauses the Monday runs after 60 days without changes here.
 
 ## Notifications
 Chrome shows one when a batch finishes. If none appears, allow notifications for Chrome in your system's settings.
