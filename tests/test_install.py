@@ -19,6 +19,11 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(host['allowed_origins'], [f'chrome-extension://{ext_id}/'])
             self.assertEqual((host['name'], host['type']), ('dev.godofshinobi.xvs', 'stdio'))
 
+            # macOS can stop Chrome running scripts kept in Documents, so the helper must be copied out of the repo
+            self.assertTrue(host['path'].startswith(home), host['path'])
+            with open(host['path']) as f:
+                self.assertNotIn(ROOT, f.read())
+
             ping = io.BytesIO(); write_message(ping, {'type': 'ping'})
             out = subprocess.run([host['path']], input=ping.getvalue(), capture_output=True,
                                  env={}, timeout=20).stdout

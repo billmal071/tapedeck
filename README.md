@@ -4,7 +4,7 @@ Paste X (Twitter) post links into a Chrome extension and save the videos to watc
 
 ## Install (once)
 1. `brew install yt-dlp ffmpeg python`
-2. `bash helper/install.sh`
+2. `bash helper/install.sh` (run it again after updating the code)
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
 ## Use
