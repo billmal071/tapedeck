@@ -198,12 +198,64 @@ class InstallLineTest(unittest.TestCase):
         self.assertNotIn('ready', done.stdout)
         self.assertEqual(current(home), before)
 
-    def test_an_extension_that_cannot_be_copied_is_explained(self):
+    def test_a_home_folder_that_cannot_be_changed_is_noticed_before_anything_is(self):
         home, tools = self.computer()
-        program(os.path.join(tools, 'cp'), '#!/bin/sh\ncase "$*" in *"Tape Deck for Chrome"*) exit 1 ;; esac\nexec /bin/cp "$@"\n')
+        before = current(home)
+        os.chmod(home, 0o500)
+        try:
+            done = self.install(home, tools, check=False)
+        finally:
+            os.chmod(home, 0o700)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Nothing was changed', done.stderr)
+        self.assertEqual(current(home), before)
+
+    def copying_stops_half_way(self, tools):
+        program(os.path.join(tools, 'cp'), '#!/bin/sh\ncase "$*" in *"Tape Deck for Chrome"*) echo half > "$HOME/Tape Deck for Chrome/app.js"; '
+                'echo "the disk is full" >&2; exit 1 ;; esac\nexec /bin/cp "$@"\n')
+
+    def test_a_first_copy_that_stops_half_way_is_explained_and_works_the_next_time(self):
+        home, tools = self.computer()
+        self.copying_stops_half_way(tools)
         done = self.install(home, tools, check=False)
         self.assertNotEqual(done.returncode, 0)
+        self.assertIn('the disk is full', done.stderr)
         self.assertIn('run this again', done.stderr)
+        os.remove(os.path.join(tools, 'cp'))
+        self.install(home, tools)
+        self.assertTrue(os.path.exists(os.path.join(home, FOLDER, 'manifest.json')))
+
+    def test_an_update_that_stops_half_way_loses_nothing_and_works_the_next_time(self):
+        home, tools = self.computer()
+        self.install(home, tools)
+        program(os.path.join(home, FOLDER, 'my holiday.mp4'), 'mine')
+        self.copying_stops_half_way(tools)
+        self.assertNotEqual(self.install(home, tools, check=False).returncode, 0)
+        os.remove(os.path.join(tools, 'cp'))
+        self.install(home, tools)
+        self.assertGreater(os.path.getsize(os.path.join(home, FOLDER, 'app.js')), 100)
+        self.assertTrue(os.path.exists(os.path.join(home, FOLDER, 'my holiday.mp4')))
+
+    def test_a_file_of_ours_that_is_read_only_is_updated(self):
+        home, tools = self.computer()
+        self.install(home, tools)
+        links = os.path.join(home, FOLDER, 'links.js')
+        program(links, 'old')
+        os.chmod(links, 0o400)
+        self.install(home, tools)
+        self.assertGreater(os.path.getsize(links), 100)
+
+    def test_a_link_to_another_folder_is_left_alone(self):
+        for target in ('my own copy', 'nowhere'):
+            home, tools = self.computer()
+            own = os.path.join(home, 'my own copy')
+            program(os.path.join(own, 'manifest.json'), '{"name": "Tape Deck"}')
+            os.symlink(os.path.join(home, target), os.path.join(home, FOLDER))
+            done = self.install(home, tools, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('Rename it', done.stderr)
+            self.assertEqual(os.listdir(own), ['manifest.json'])
+            self.assertTrue(os.path.islink(os.path.join(home, FOLDER)))
 
     def test_not_being_able_to_show_the_folder_is_no_failure(self):
         home, tools = self.computer()
@@ -229,6 +281,71 @@ class InstallLineTest(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn('run this again', done.stderr)
         self.assertFalse(os.path.exists(os.path.join(home, FOLDER)))
+
+
+@unittest.skipIf(windows.WINDOWS, 'GitHub runs it on Linux')
+class OnlineTest(unittest.TestCase):
+    """online.sh tells public-install.yml which version the website has."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo, self.sites, self.tools = (os.path.join(folder.name, name) for name in ('repo', 'sites', 'tools'))
+        self.git('init', '-qb', 'main', self.repo, where=folder.name)
+        self.git('remote', 'add', 'origin', self.repo)
+        self.old, self.new = self.version('old'), self.version('new')
+        program(os.path.join(self.tools, 'curl'), f'#!/bin/sh\nfor last; do :; done\nexec cat "{self.sites}/now/${{last##*/}}"\n')
+        # Each wait brings the next state of the website.
+        program(os.path.join(self.tools, 'sleep'), f'#!/bin/sh\necho >> {self.sites}/waits\nif [ -e {self.sites}/next ]; then rm -rf {self.sites}/now; mv {self.sites}/next {self.sites}/now; fi\n')
+
+    def git(self, *command, where=None):
+        return subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@example.com', *command], cwd=where or self.repo,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def version(self, text):
+        for path in ('extension/app.js', 'helper/install.sh', 'site/public/install.sh', 'site/public/install.ps1'):
+            program(os.path.join(self.repo, path), text)
+        self.git('add', '-A'); self.git('commit', '-qm', text)
+        commit, site = self.git('rev-parse', 'HEAD'), os.path.join(self.sites, text)
+        for name in ('install.sh', 'install.ps1'):
+            program(os.path.join(site, name), text)
+        program(os.path.join(site, 'commit.txt'), commit + '\n')
+        subprocess.run(['tar', '-czf', os.path.join(site, 'tape-deck.tar.gz'), '-C', self.repo, 'extension', 'helper'], check=True)
+        return commit
+
+    def online(self, wanted, now, then=None, still_cached=None):
+        """What online.sh answers, and how often it had to wait."""
+        for name, state in (('now', now), ('next', then)):
+            if state:
+                subprocess.run(['cp', '-R', os.path.join(self.sites, state), os.path.join(self.sites, name)], check=True)
+        if still_cached:
+            subprocess.run(['cp', os.path.join(self.sites, 'old', still_cached), os.path.join(self.sites, 'now', still_cached)], check=True)
+        done = subprocess.run(['bash', os.path.join(ROOT, 'tests', 'online.sh'), wanted], cwd=self.repo, capture_output=True, text=True, timeout=60,
+                              env={**os.environ, 'PATH': self.tools + os.pathsep + os.environ['PATH']})
+        waits = os.path.join(self.sites, 'waits')
+        return done.stdout.strip(), os.path.getsize(waits) if os.path.exists(waits) else 0
+
+    def test_this_version_is_there(self):
+        self.assertEqual(self.online(self.new, 'new'), (self.new, 0))
+
+    def test_it_waits_for_this_version(self):
+        self.assertEqual(self.online(self.new, 'old', then='new'), (self.new, 1))
+
+    def test_a_newer_version_is_fine_too(self):
+        self.assertEqual(self.online(self.old, 'new'), (self.new, 0))
+
+    def test_any_version_is_fine_when_none_is_asked_for(self):
+        self.assertEqual(self.online('', 'old'), (self.old, 0))
+
+    def test_it_waits_while_a_part_is_still_the_old_one(self):
+        for count, part in enumerate(('install.sh', 'install.ps1', 'tape-deck.tar.gz')):
+            with self.subTest(part):
+                subprocess.run(['rm', '-rf', os.path.join(self.sites, 'now')], check=True)
+                self.assertEqual(self.online(self.new, 'new', then='new', still_cached=part), (self.new, count + 1))
+
+    def test_it_gives_up_in_the_end(self):
+        said, waits = self.online(self.new, 'old')
+        self.assertEqual(said, '')
+        self.assertGreater(waits, 40)
 
 
 @unittest.skipUnless(windows.WINDOWS, 'install.ps1 is for Windows')
@@ -298,6 +415,39 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
         self.assertEqual(done.returncode, 1)
         self.assertIn('Rename it', done.stdout)
         self.assertEqual(os.listdir(self.folder), ['holiday.txt'])
+
+    def test_a_first_copy_that_stops_half_way_is_explained_and_works_the_next_time(self):
+        done = self.install('function Copy-Item { [IO.File]::WriteAllText("$env:USERPROFILE\\Tape Deck for Chrome\\app.js", "half"); throw "The disk is full." };')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('The disk is full.', done.stdout)
+        self.assertIn('run this again', done.stdout)
+        self.nothing_is_left_over()
+        done = self.install()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertGreater(os.path.getsize(os.path.join(self.folder, 'app.js')), 100)
+
+    def test_a_folder_that_cannot_be_changed_is_noticed_before_anything_is(self):
+        self.assertEqual(self.install().returncode, 0)
+        before = sorted(os.listdir(self.app))
+        subprocess.run(['icacls', self.folder, '/deny', '*S-1-1-0:(WD,AD)'], check=True, capture_output=True)  # nobody may add files
+        try:
+            done = self.install()
+        finally:
+            subprocess.run(['icacls', self.folder, '/remove:d', '*S-1-1-0'], check=True, capture_output=True)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('Nothing was changed', done.stdout)
+        self.assertEqual(sorted(os.listdir(self.app)), before)
+
+    def test_a_link_to_another_folder_is_left_alone(self):
+        own = os.path.join(self.home, 'my own copy')
+        os.makedirs(own)
+        with open(os.path.join(own, 'manifest.json'), 'w') as f:
+            f.write('{"name": "Tape Deck"}')
+        subprocess.run(['cmd', '/c', 'mklink', '/J', self.folder, own], check=True, capture_output=True)
+        done = self.install()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('Rename it', done.stdout)
+        self.assertEqual(os.listdir(own), ['manifest.json'])
 
     def test_a_failed_update_keeps_the_extension_that_worked(self):
         self.assertEqual(self.install().returncode, 0)
