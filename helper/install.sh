@@ -88,7 +88,7 @@ add_tools() {  # the latest yt-dlp and ffmpeg. If they do not work, $problem say
   echo "Getting the latest yt-dlp and ffmpeg. This can take a minute or two."
   problem="$no_download"
   # Without internet pip keeps the version it has and calls that a success, so yt-dlp is always fetched again.
-  pip_install --force-reinstall --no-deps yt-dlp && pip_install --upgrade 'yt-dlp[default,curl-cffi,deno]' imageio-ffmpeg || return 1
+  pip_install --force-reinstall --no-deps yt-dlp && pip_install --upgrade 'yt-dlp[default,curl-cffi,deno]' imageio-ffmpeg deno || return 1
   problem="yt-dlp or ffmpeg does not run on this computer. Nothing was changed."
   local ffmpeg
   ffmpeg="$(env -u IMAGEIO_FFMPEG_EXE "$python" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())' 2>/dev/null)" || return 1
@@ -106,6 +106,7 @@ if ! reuse; then
   download_python
   add_tools || stop "$problem"
 fi
+{ "$runtime/python/bin/deno" --version; } >/dev/null 2>&1 || echo "Note: YouTube may not work on this computer. Everything else does."
 
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
 cp "$here/tapedeck.py" "$runtime/tapedeck.py"

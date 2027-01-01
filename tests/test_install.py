@@ -36,7 +36,8 @@ def program(path, text):
 
 def fake_python(folder):
     program(os.path.join(folder, 'bin', 'python3'), FAKE_PYTHON)
-    program(os.path.join(folder, 'bin', 'ffmpeg'), '#!/bin/sh\necho ffmpeg\n')
+    for name in ('ffmpeg', 'deno'):
+        program(os.path.join(folder, 'bin', name), f'#!/bin/sh\necho {name}\n')
 
 
 def runtimes(home):
@@ -149,7 +150,7 @@ class InstallTest(unittest.TestCase):
             self.assertRegex(self.lines(tools, 'sums')[0], r'^[0-9a-f]{64}  ')
             updates = self.lines(current(home, 'python', 'bin', 'python3.log'))
             self.assertEqual(len(updates), 4)  # running it again brings yt-dlp up to date
-            for flag in ('-I ', '--upgrade', '--isolated', '--only-binary :all:', 'config=/dev/null'):
+            for flag in ('-I ', '--upgrade', '--isolated', '--only-binary :all:', ' deno config=/dev/null'):  # an update leaves what it does not name as it is
                 self.assertIn(flag, updates[1])
             self.assertEqual([n for n in os.listdir(os.path.join(home, APP)) if 'download' in n or 'tar' in n], [])
 
@@ -233,6 +234,17 @@ class InstallTest(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
             self.assertIn('does not run on this computer', done.stderr)
             self.assertEqual(self.everything(home), before)
+
+    def test_a_computer_where_deno_does_not_run_is_told_about_youtube(self):
+        for name, deno in (('refuses', 'echo "needs a newer Mac" >&2; exit 1'), ('crashes', 'kill -ILL $$'), ('missing', None)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as home:
+                self.assertNotIn('YouTube', self.install_over(home))
+                path = current(home, 'python', 'bin', 'deno')
+                program(path, f'#!/bin/sh\n{deno}\n') if deno else os.remove(path)
+                done = self.install(home)
+                self.assertEqual([x for x in done.stdout.splitlines() if 'YouTube' in x], ['Note: YouTube may not work on this computer. Everything else does.'])
+                self.assertIn('helper is ready', done.stdout)
+                self.assertEqual(done.stderr, '')
 
     def test_stopping_an_update_changes_nothing(self):
         for stop in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):

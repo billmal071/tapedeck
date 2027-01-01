@@ -29,6 +29,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
 
 class RealInstallTest(unittest.TestCase):
+    said = ''
+
     @classmethod
     def setUpClass(cls):
         home = tempfile.TemporaryDirectory(suffix=' Zoë 日本', ignore_cleanup_errors=True)
@@ -38,14 +40,20 @@ class RealInstallTest(unittest.TestCase):
             cls.addClassCleanup(windows.register, windows.registered())
             windows.register(None)
             env = {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
-            subprocess.run([windows.POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(ROOT, 'helper', 'install.ps1')],
-                           env={**env, 'LOCALAPPDATA': cls.home}, check=True)
+            cls.install([windows.POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(ROOT, 'helper', 'install.ps1')], {**env, 'LOCALAPPDATA': cls.home})
             cls.registration = windows.registered()
         else:
-            subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], env={'HOME': cls.home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}, check=True)
+            cls.install(['bash', os.path.join(ROOT, 'helper', 'install.sh')], {'HOME': cls.home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'})
             cls.registration = os.path.join(cls.home, 'Library/Application Support/Google/Chrome' if sys.platform == 'darwin' else '.config/google-chrome',
                                             'NativeMessagingHosts', 'dev.godofshinobi.tapedeck.json')
         cls.look()
+
+    @classmethod
+    def install(cls, command, env):
+        done = subprocess.run(command, env=env, stdout=subprocess.PIPE, text=True, errors='replace')
+        print(ascii(done.stdout))
+        done.check_returncode()
+        cls.said = done.stdout
 
     @classmethod
     def look(cls):
@@ -86,6 +94,7 @@ class RealInstallTest(unittest.TestCase):
                               env={**os.environ, 'PATH': os.path.join(self.runtime, 'bin') + os.pathsep + system}).stderr
         self.assertRegex(said, r'JS runtimes: deno-\d')
         self.assertRegex(said, r'yt_dlp_ejs-\d')
+        self.assertNotIn('YouTube', self.said)
 
     def serve(self):
         """A new folder, and the address where its files can be fetched."""
