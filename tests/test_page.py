@@ -1,8 +1,9 @@
 """Runs the real page in headless Chrome with a stand-in for the extension APIs."""
-import os, re, shutil, subprocess, tempfile, unittest
+import os, pathlib, re, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+                           os.path.expandvars(r'%ProgramFiles%\Google\Chrome\Application\chrome.exe'),
                            shutil.which('google-chrome') or '') if os.path.exists(c)), None)
 
 STUB = '''<script>
@@ -26,15 +27,15 @@ class PageTest(unittest.TestCase):
     def run_page(self, script, width=1280, before=''):
         with tempfile.TemporaryDirectory() as d:
             shutil.copytree(os.path.join(ROOT, 'extension'), d, dirs_exist_ok=True)
-            with open(os.path.join(d, 'app.html')) as f:
+            with open(os.path.join(d, 'app.html'), encoding='utf-8') as f:
                 page = f.read()
             page = page.replace('<script type="module"', STUB + f'<script>{before}</script><script type="module"')
             page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
-            with open(os.path.join(d, 'test.html'), 'w') as f:
+            with open(os.path.join(d, 'test.html'), 'w', encoding='utf-8') as f:
                 f.write(page)
             dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
                                   '--virtual-time-budget=3000', f'--window-size={width},900', '--dump-dom',
-                                  f'file://{d}/test.html'], capture_output=True, text=True, timeout=60).stdout
+                                  pathlib.Path(d, 'test.html').as_uri()], capture_output=True, encoding='utf-8', timeout=60).stdout
         found = re.search(r'<title>RESULT\|([^<]*)', dom)
         self.assertTrue(found, 'page did not finish')
         results = found[1].split('|')
@@ -43,7 +44,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:10}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -64,7 +65,7 @@ class PageTest(unittest.TestCase):
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:10}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -82,8 +83,8 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:10});
-            const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12});
+            const t=$('notice').textContent; ok(t, t==='yt-dlp or ffmpeg is missing. Run the Tape Deck installer again, then reload this page.');''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
         self.run_page('''type('https://x.com/a/status/1 https://x.com/b/status/2');
@@ -103,6 +104,10 @@ class PageTest(unittest.TestCase):
             host.message({type:'chunk',token:ask.token,data:btoa('cd'),last:true});
             ok('video shown', !$('tv-video').hidden && $('tv-video').src.startsWith('blob:'));
             $('clear').click(); ok('stops when its tape is cleared', $('tv-video').hidden);''')
+
+    def test_a_tape_saved_on_windows_plays_on_the_tv(self):
+        self.run_page(r'''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['C:\\Users\\a b\\My clip.mp4']});
+            document.querySelector('li .watch').click(); ok(sent.at(-1).name, sent.at(-1).type==='read' && sent.at(-1).name==='My clip.mp4');''')
 
     WATCHING = '''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['/d/a.mp4']});
             const button=document.querySelector('li .watch'); button.focus(); button.click(); const ask=sent.at(-1);
@@ -228,7 +233,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:10}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')
@@ -241,11 +246,11 @@ class PageTest(unittest.TestCase):
 
     def test_missing_helper_notice_survives_typing(self):
         self.run_page('''host.drop(); type('https://x.com/a/status/1');
-            ok('notice stays', $('notice').textContent.includes('install.sh'));''')
+            ok('notice stays', $('notice').textContent.includes('Run the Tape Deck installer'));''')
 
     def test_an_old_helper_is_pointed_out(self):
         self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true});
-            ok('says out of date', $('notice').textContent.includes('out of date'));''')
+            ok('says out of date', $('notice').textContent==='The helper is out of date. Run the Tape Deck installer again, then reload this page.');''')
 
     def test_clearing_during_a_batch_keeps_the_count_right(self):
         self.run_page('''

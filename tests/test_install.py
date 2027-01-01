@@ -56,6 +56,7 @@ def installed(home):
     program(os.path.join(home, APP, 'run.sh'), f'#!/bin/bash\n# runtime: {name}\nexit 0\n')
 
 
+@unittest.skipIf(os.name == 'nt', 'install.sh is for Mac and Linux')
 class InstallTest(unittest.TestCase):
     def install(self, home, check=True, tools=None):
         """Only what every Mac has is on PATH, after any stand-ins in `tools`."""
@@ -309,6 +310,7 @@ class InstallTest(unittest.TestCase):
             done = self.install(home, check=False, tools=tools)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn('Mac and Linux', done.stderr)
+            self.assertIn('install.ps1', done.stderr)
             self.assertEqual(os.listdir(home), [])
 
 if __name__ == '__main__':

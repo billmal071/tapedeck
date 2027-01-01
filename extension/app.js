@@ -1,5 +1,5 @@
 import { loginDomains, notAVideo, otherLinks, parseLinks, whose } from './links.js';
-import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
+import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, fileName, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
@@ -76,7 +76,7 @@ function stopPlaying() {
 function load(index) {
   Object.assign(playing, { index, token: ++token, pieces: [], percent: 0 });
   if (!port) connect();
-  port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
+  port?.postMessage({ type: 'read', name: fileName(playing.files[index]), token });
   const which = playing.files.length > 1 ? `, video ${index + 1} of ${playing.files.length}` : '';
   $('announce').textContent = `Loading ${spokenName(rows.get(playing.id))}${which}`;
   renderTV();
