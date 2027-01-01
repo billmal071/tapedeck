@@ -1,4 +1,4 @@
-import base64, http.client, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+import base64, contextlib, http.client, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 WINDOWS = os.name == 'nt'
@@ -47,6 +47,22 @@ def alive(pid):
         return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
     finally:
         _winapi.CloseHandle(handle)
+
+
+@contextlib.contextmanager
+def downloads_moved():
+    """Moves this Windows account's Downloads to a folder of ours, as OneDrive does, and puts it back after."""
+    if not os.environ.get('CI'):
+        raise unittest.SkipTest('changes where this account keeps its downloads')
+    folder, before = uuid.UUID('374de290-123f-4565-9164-39c4925e467b').bytes_le, downloads_folder()
+    with tempfile.TemporaryDirectory(suffix=' OneDrive 日本') as moved:
+        try:
+            if ctypes.windll.shell32.SHSetKnownFolderPath(folder, 0, None, ctypes.c_wchar_p(moved)):
+                raise OSError('Downloads could not be moved')
+            yield moved
+        finally:
+            ctypes.windll.shell32.SHSetKnownFolderPath(folder, 0, None, ctypes.c_wchar_p(before))
+
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -395,18 +411,11 @@ class UnitTest(unittest.TestCase):
                     self.assertEqual(downloads_folder(), usual)
 
     @on_windows
-    @unittest.skipUnless(os.environ.get('CI'), 'changes where this account keeps its downloads')
     def test_windows_says_where_downloads_go(self):
-        folder = uuid.UUID('374de290-123f-4565-9164-39c4925e467b').bytes_le
-        before = downloads_folder()
-        self.assertEqual(before.lower(), os.path.expanduser(r'~\Downloads').lower())
-        with tempfile.TemporaryDirectory(suffix=' OneDrive 日本') as moved:
-            self.assertEqual(ctypes.windll.shell32.SHSetKnownFolderPath(folder, 0, None, ctypes.c_wchar_p(moved)), 0)
-            try:
-                asked = subprocess.run([sys.executable, '-X', 'utf8', '-c', 'import xvs_host; print(xvs_host.downloads_folder())'],
-                                       cwd=os.path.join(ROOT, 'helper'), capture_output=True, encoding='utf-8', check=True).stdout.strip()
-            finally:
-                ctypes.windll.shell32.SHSetKnownFolderPath(folder, 0, None, ctypes.c_wchar_p(before))
+        self.assertEqual(downloads_folder().lower(), os.path.expanduser(r'~\Downloads').lower())
+        with downloads_moved() as moved:
+            asked = subprocess.run([sys.executable, '-X', 'utf8', '-c', 'import xvs_host; print(xvs_host.downloads_folder())'],
+                                   cwd=os.path.join(ROOT, 'helper'), capture_output=True, encoding='utf-8', check=True).stdout.strip()
             self.assertEqual(asked, moved)
 
     @on_windows
@@ -444,6 +453,22 @@ class UnitTest(unittest.TestCase):
                 posts = [json.loads(line)['id'] for line in f if line.strip()]
             self.assertEqual(len(set(posts)), 800)
 
+    def test_tabs_that_save_at_the_same_moment_lose_no_record(self):
+        code = ("import sys; from xvs_host import remember; print(1, flush=True); sys.stdin.readline()\n"
+                "for i in range(50): remember(sys.argv[1], f'{sys.argv[2]}-{i}', ['a.mp4'], ['a.mp4'], '', {})")
+        with tempfile.TemporaryDirectory() as d:
+            tabs = [subprocess.Popen([sys.executable, '-c', code, d, str(n)], cwd=os.path.join(ROOT, 'helper'), env={**os.environ, 'TAPE_DECK': d},
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE) for n in range(4)]
+            for tab in tabs:
+                tab.stdout.readline()
+            for tab in tabs:
+                tab.stdin.write(b'\n'); tab.stdin.flush()
+            for tab in tabs:
+                tab.communicate(timeout=60)
+            with open(os.path.join(d, '.saved.jsonl'), encoding='utf-8') as f:
+                posts = [json.loads(line)['id'] for line in f if line.strip()]
+        self.assertEqual(len(set(posts)), 200)
+
     def test_a_missing_yt_dlp_says_what_to_do(self):
         with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), \
                 mock.patch.dict(os.environ, PATH=d):
@@ -465,13 +490,34 @@ class HostProcessTest(unittest.TestCase):
         self.log, self.pid = os.path.join(t, 'log'), os.path.join(t, 'pid')
         for name in ('open', 'xdg-open'):
             program(t, name, '#!/bin/sh\necho "$1" > "$FAKE_LOG.opened"\n')
-        env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
-                   FAKE_LOG=self.log, FAKE_PID=self.pid)
-        self.p = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+        self.env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
+                        FAKE_LOG=self.log, FAKE_PID=self.pid)
+        self.start()
+
+    def start(self):
+        self.p = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=self.env,
                                   creationflags=subprocess.CREATE_NEW_CONSOLE if WINDOWS else 0)
 
+    def end(self):
+        self.p.kill(); self.p.wait(); self.p.stdin.close(); self.p.stdout.close()
+
     def tearDown(self):
-        self.p.kill(); self.p.wait(); self.p.stdin.close(); self.p.stdout.close(); self.tmp.cleanup()
+        self.end(); self.tmp.cleanup()
+
+    def test_videos_go_to_this_persons_own_downloads(self):
+        home = os.path.join(self.tmp.name, 'home')
+        program(self.tmp.name, 'xdg-user-dir', '#!/bin/sh\n[ "$1" = DOWNLOAD ] && echo "$HOME/Téléchargements"\n')
+        usual = os.path.join(home, 'Downloads' if sys.platform == 'darwin' else 'Téléchargements')
+        with downloads_moved() if WINDOWS else contextlib.nullcontext(usual) as downloads:
+            self.end()
+            del self.env['XVS_DIR']
+            self.env['HOME'] = home
+            self.start()
+            self.send('https://x.com/a/status/18')
+            path = os.path.join(downloads, 'Tape Deck', 'Café 日本 🎬 - 18.mp4')
+            self.assertEqual(self.finish()[-1].get('files'), [path])
+            self.assertTrue(os.path.isfile(path))
+            self.end()
 
     def send(self, *urls):
         write_message(self.p.stdin, {'type': 'download', 'useCookies': False,

@@ -207,8 +207,8 @@ class InstallTest(unittest.TestCase):
     def test_downloads_its_own_python_once(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
             self.network(tools)
-            for _ in range(2):
-                self.install(home, tools=tools)
+            self.assertIn('about 70 MB' if sys.platform == 'darwin' else 'about 120 MB', self.install(home, tools=tools).stdout)
+            self.install(home, tools=tools)
             asked = self.lines(tools, 'asked')
             self.assertEqual(len(asked), 1, asked)
             self.assertIn('https://github.com/astral-sh/python-build-standalone/releases/download/', asked[0])
