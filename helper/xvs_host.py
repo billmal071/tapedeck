@@ -7,7 +7,7 @@ POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
 TEMPLATE = '%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s'
 
 write_lock = threading.Lock()
-proc_lock = threading.Lock()
+proc_lock = threading.RLock()  # a signal can re-enter shutdown()
 running = set()
 closing = False
 
@@ -18,8 +18,9 @@ def valid_url(url):
 
 def build_args(url, out_dir, use_cookies):
     args = ['yt-dlp', '--ignore-config', '--no-quiet', '--newline', '--no-simulate',
-            '--progress-template', 'download:XVS %(progress._percent_str)s',
+            '--progress-template', 'download:XVS %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
             '--print', 'after_move:XVSFILE %(filepath)s',
+            '--use-extractors', 'twitter,twitter:.*',  # never follow a post's links off X
             '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', TEMPLATE]
     if use_cookies:
         args += ['--cookies-from-browser', 'chrome']
@@ -31,7 +32,7 @@ def classify(output):
     errors = [line[6:].strip() for line in output.splitlines() if line.startswith('ERROR:')]
     error = errors[-1] if errors else ''
     low = error.lower()
-    if 'no video could be found' in low or 'no video formats found' in low:
+    if 'no video could be found' in low or 'no video formats found' in low or 'no suitable extractor' in low:
         return 'No video in this post'
     # Reading cookies started but never reported how many it got.
     unread = 'Extracting cookies from' in output and not re.search(r'Extracted \d+ cookies', output)
@@ -83,13 +84,19 @@ def download(item, out_dir, use_cookies):
         running.add(proc)
     status('downloading', percent=0)
     log, files, already = [], [], set()
+    part, key, best = 0, None, 0.0
     for line in proc.stdout:
         line = line.rstrip('\n')
         if line.startswith('XVS '):
+            percent, _, current = line[4:].strip().partition('|')
             try:
-                status('downloading', percent=float(line[4:].strip().rstrip('%')))
+                percent = float(percent.rstrip('%'))
             except ValueError:
-                pass
+                continue
+            if current != key:  # video, audio and each extra video download separately
+                part, key, best = part + 1, current, 0.0
+            best = max(best, percent)
+            status('downloading', part=part, percent=best)
         elif line.startswith('XVSFILE '):
             files.append(line[8:])
         else:
@@ -100,7 +107,7 @@ def download(item, out_dir, use_cookies):
     with proc_lock:
         running.discard(proc)
     if code == 0 and files:
-        status('skipped' if already.issuperset(files) else 'saved', file=files[0])
+        status('skipped' if already.issuperset(files) else 'saved', files=files)
     else:
         status('failed', error=classify('\n'.join(log)))
 

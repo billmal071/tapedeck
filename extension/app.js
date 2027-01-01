@@ -1,11 +1,12 @@
 import { parseLinks } from './links.js';
-import { applyStatus, isBusy } from './state.js';
+import { applyStatus, describe, disconnectNotice, isBusy } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
-const SETUP = 'The helper is not set up. Run helper/install.sh, then reload this page.';
+const SETUP = disconnectNotice(false);
 const $ = (id) => document.getElementById(id);
 let rows = new Map();
 let port = null;
+let setupProblem = '';
 
 function render() {
   $('rows').replaceChildren(...[...rows.values()].map((r) => {
@@ -13,13 +14,7 @@ function render() {
     li.className = r.state;
     li.textContent = r.url;
     const note = document.createElement('small');
-    note.textContent = {
-      queued: 'Waiting',
-      downloading: `Downloading ${Math.round(r.percent ?? 0)}%`,
-      saved: `Saved: ${r.file}`,
-      skipped: `Already saved: ${r.file}`,
-      failed: r.error,
-    }[r.state];
+    note.textContent = describe(r);
     li.append(note);
     if (r.state === 'downloading') {
       const bar = document.createElement('progress');
@@ -33,9 +28,12 @@ function render() {
 
 function connect() {
   port = chrome.runtime.connectNative(HOST);
+  let ready = false;
   port.onMessage.addListener((msg) => {
     if (msg.type === 'ready') {
-      $('notice').textContent = msg.ytdlp && msg.ffmpeg ? '' : SETUP;
+      ready = true;
+      setupProblem = msg.ytdlp && msg.ffmpeg ? '' : SETUP;
+      $('notice').textContent = setupProblem;
     } else {
       rows = applyStatus(rows, msg);
       render();
@@ -44,7 +42,7 @@ function connect() {
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     port = null;
-    $('notice').textContent = SETUP;
+    $('notice').textContent = disconnectNotice(ready);
     for (const r of rows.values()) {
       if (r.state === 'queued' || r.state === 'downloading') {
         rows = applyStatus(rows, { id: r.id, state: 'failed', error: 'The helper stopped' });
@@ -61,7 +59,7 @@ $('go').addEventListener('click', () => {
     $('notice').textContent = 'No X post links found. A link looks like https://x.com/name/status/123';
     return;
   }
-  $('notice').textContent = '';
+  $('notice').textContent = setupProblem;
   rows = new Map(items.map((i) => [i.id, { ...i, state: 'queued' }]));
   render();
   if (!port) connect();

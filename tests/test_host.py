@@ -1,4 +1,4 @@
-import io, json, os, stat, struct, subprocess, sys, tempfile, time, unittest
+import io, json, os, signal, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
@@ -9,17 +9,30 @@ FAKE = '''#!/usr/bin/env python3
 import os, sys, time
 url = sys.argv[-1]
 out = sys.argv[sys.argv.index('-P') + 1]
+arg = lambda name: sys.argv[sys.argv.index(name) + 1]
+prog = arg('--progress-template').split(':', 1)[1]
+done = arg('--print').split(':', 1)[1]
+def progress(pct, fmt):
+    print(prog.replace('%(progress._percent_str)s', pct).replace('%(info.id)s', 'v').replace('%(info.format_id)s', fmt), flush=True)
+def finished(path):
+    print(done.replace('%(filepath)s', path), flush=True)
 open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/3'):
-    print('[download] ' + out + '/x.mp4 has already been downloaded'); print('XVSFILE ' + out + '/x.mp4'); sys.exit()
-if url.endswith('/4'):
+    print('[download] ' + out + '/x.mp4 has already been downloaded'); finished(out + '/x.mp4'); sys.exit()
+if url.split('/')[-1].startswith('4'):
     open(os.environ['FAKE_PID'], 'w').write(str(os.getpid())); time.sleep(30)
 if url.endswith('/5'):
-    print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); print('XVSFILE ' + out + '/r.mp4'); sys.exit()
-print('XVS  50.0%', flush=True)
-print('XVSFILE ' + out + '/a - 1.mp4')
+    print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); finished(out + '/r.mp4'); sys.exit()
+if url.endswith('/6'):
+    finished(out + '/half.mp4'); sys.exit('ERROR: merge failed')
+if url.endswith('/7'):
+    for pct, fmt in (('60.0%', 'video'), ('55.0%', 'video'), ('10.0%', 'audio')):
+        progress(pct, fmt)
+    finished(out + '/m - 1.mp4'); finished(out + '/m - 2.mp4'); sys.exit()
+progress(' 50.0%', 'video')
+finished(out + '/a - 1.mp4')
 '''
 
 class UnitTest(unittest.TestCase):
@@ -59,6 +72,15 @@ class UnitTest(unittest.TestCase):
         for error in ["ERROR: [Errno 13] Permission denied: '/h/Default/Cookies'", 'ERROR: file is not a database']:
             self.assertIn('Chrome cookies', classify(start + error))
 
+    def test_stays_on_x(self):
+        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        self.assertEqual(a[a.index('--use-extractors') + 1], 'twitter,twitter:.*')
+        self.assertEqual(classify('ERROR: No suitable extractor found for URL https://e.com'), 'No video in this post')
+
+    def test_a_second_signal_during_shutdown_does_not_hang(self):
+        code = 'import xvs_host as h\nwith h.proc_lock: h.shutdown()'
+        subprocess.run([sys.executable, '-c', code], cwd=os.path.join(ROOT, 'helper'), timeout=5, check=True)
+
     def test_framing_round_trip(self):
         b = io.BytesIO(); write_message(b, {'type': 'ping'}); b.seek(0)
         self.assertEqual(read_message(b), {'type': 'ping'})
@@ -88,7 +110,7 @@ class HostProcessTest(unittest.TestCase):
             if m['state'] in ('saved', 'skipped', 'failed'):
                 done[m['id']] = m
         self.assertEqual([done[str(i)]['state'] for i in range(4)], ['saved', 'failed', 'skipped', 'failed'])
-        self.assertTrue(done['0']['file'].endswith('a - 1.mp4'))
+        self.assertTrue(done['0']['files'][0].endswith('a - 1.mp4'))
         self.assertEqual(done['1']['error'], 'No video in this post')
         self.assertNotIn('evil.com', open(self.log).read())
 
@@ -97,6 +119,45 @@ class HostProcessTest(unittest.TestCase):
         while (m := read_message(self.p.stdout))['state'] in ('queued', 'downloading'):
             pass
         self.assertEqual(m['state'], 'saved')
+
+    def finish(self):
+        seen = []
+        while not seen or seen[-1]['state'] in ('queued', 'downloading'):
+            seen.append(read_message(self.p.stdout))
+        return seen
+
+    def test_nonzero_exit_is_a_failure(self):
+        self.send('https://x.com/a/status/6')
+        self.assertEqual(self.finish()[-1]['state'], 'failed')
+
+    def test_every_saved_video_is_reported(self):
+        self.send('https://x.com/a/status/7')
+        last = self.finish()[-1]
+        self.assertEqual([os.path.basename(f) for f in last['files']], ['m - 1.mp4', 'm - 2.mp4'])
+
+    def test_percent_never_goes_back_within_a_part(self):
+        self.send('https://x.com/a/status/7')
+        seen = [(m['part'], m['percent']) for m in self.finish() if m['state'] == 'downloading' and 'part' in m]
+        self.assertEqual(seen, [(1, 60.0), (1, 60.0), (2, 10.0)])
+
+    def test_two_at_a_time(self):
+        self.send(*['https://x.com/a/status/4%d' % n for n in range(3)])
+        time.sleep(1)
+        self.assertEqual(len(open(self.log).read().split()), 2)
+        self.p.stdin.close(); self.p.wait(timeout=10)
+
+    def test_sigterm_kills_downloads(self):
+        self.send('https://x.com/a/status/4')
+        for _ in range(100):
+            if os.path.exists(self.pid) and open(self.pid).read():
+                break
+            time.sleep(0.05)
+        pid = int(open(self.pid).read())
+        self.p.send_signal(signal.SIGTERM)
+        self.p.wait(timeout=10)
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
     def test_closing_stdin_kills_downloads(self):
         self.send('https://x.com/a/status/4')
