@@ -29,12 +29,13 @@ test('busy until every row has finished', () => {
 });
 test('a helper that stops is not reported as missing', () => {
   assert.match(disconnectNotice(true), /stopped/);
-  assert.match(disconnectNotice(false), /install\.sh/);
+  assert.match(disconnectNotice(false), /Run the Tape Deck installer, then press Download/);
 });
 test('a card says what happened in a few words', () => {
   assert.equal(describe({ state: 'saved', files: ['/d/a.mp4'] }), 'Saved as a.mp4');
   assert.equal(describe({ state: 'saved', files: ['/d/a #1.mp4', '/d/a #2.mp4'] }), 'Saved 2 videos: a #1.mp4, a #2.mp4');
   assert.equal(describe({ state: 'skipped', files: ['/d/a.mp4'] }), 'Already saved as a.mp4');
+  assert.equal(describe({ state: 'saved', files: ['C:\\Users\\a b\\Tape Deck\\a.mp4'] }), 'Saved as a.mp4');
   assert.equal(describe({ state: 'downloading', part: 1, percent: 40.4 }), 'Downloading 40%');
   assert.equal(describe({ state: 'downloading', part: 2, percent: 10 }), 'Downloading part 2: 10%');
 });
