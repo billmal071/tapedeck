@@ -134,14 +134,14 @@ with open({os.path.join(self.tools, 'asked')!r}, 'a') as f:
 shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
 """)
 
-    def install(self):
+    def install(self, before=''):
         """The way `irm ... | iex` runs it, on a computer that does not allow script files."""
         system = windows.SYSTEM
         env = {**{k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}, 'USERPROFILE': self.home, 'LOCALAPPDATA': self.local,
                'PATH': os.pathsep.join([self.tools, system + r'\System32', system])}
         script = os.path.join(SITE, 'install.ps1')
         return subprocess.run([windows.POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Restricted', '-Command',
-                               f"Get-Content -Raw -LiteralPath '{script}' | iex; 'still here'; exit $LASTEXITCODE"],
+                               f"{before} Get-Content -Raw -LiteralPath '{script}' | iex; 'still here'; exit $LASTEXITCODE"],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=90, env=env)
 
     def nothing_is_left_over(self):
@@ -189,6 +189,15 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
         done = self.install()
         self.assertEqual(done.returncode, 1)
         self.assertIn('run this again', done.stdout)
+        self.assertFalse(os.path.exists(self.folder))
+        self.nothing_is_left_over()
+
+    def test_a_computer_that_limits_powershell_is_told_so(self):
+        done = self.install("$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage';")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('This computer does not let the installer run', done.stdout)
+        self.assertIn('still here', done.stdout)
+        self.assertNotIn('CategoryInfo', done.stdout + done.stderr)
         self.assertFalse(os.path.exists(self.folder))
         self.nothing_is_left_over()
 
