@@ -6,8 +6,6 @@ from tests import test_install as mac  # noqa: E402
 
 @unittest.skipIf(os.name == 'nt', 'install.sh is for Mac and Linux')
 class LinuxInstallTest(unittest.TestCase):
-    """Installs as Linux would, wherever the test runs."""
-
     def setUp(self):
         for name in ('home', 'tools'):
             folder = tempfile.TemporaryDirectory()
@@ -74,7 +72,7 @@ class LinuxInstallTest(unittest.TestCase):
                     os.symlink(os.path.join(folder, name), os.path.join(self.tools, name))
         os.remove(os.path.join(self.tools, 'curl'))
 
-    def test_wget_is_used_where_there_is_no_curl(self):  # as on a new Ubuntu
+    def test_wget_is_used_where_there_is_no_curl(self):
         with open(os.path.join(self.tools, 'curl')) as f:
             curl = f.read()
         self.only_without('curl')

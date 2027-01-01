@@ -63,7 +63,17 @@ for i, a in enumerate(sys.argv):
               '{"uploader": "A", "uploader_id": "a", "description": "hello https://t.co/x", "thumbnail": "https://pbs.twimg.com/t.jpg", "duration_string": "0:12", "other": 1}'), flush=True)
 def finished(path):
     print(done.replace('%(filepath)s', path), flush=True)
-open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
+def note(text):
+    busy = os.environ['FAKE_LOG'] + '.busy'
+    while True:
+        try:
+            os.mkdir(busy); break
+        except (FileExistsError, PermissionError):
+            time.sleep(0.01)  # on Windows two that append at once can overwrite each other
+    with open(os.environ['FAKE_LOG'], 'a') as f:
+        f.write(text + '\\n')
+    os.rmdir(busy)
+note(url)
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/17'):
@@ -492,6 +502,7 @@ class UnitTest(unittest.TestCase):
                         mock.patch('subprocess.run', return_value=mock.Mock(stdout=os.fsencode(said + '\n'))) as run:
                     self.assertEqual(downloads_folder(), used)
                 self.assertEqual(run.call_args[0][0], ['xdg-user-dir', 'DOWNLOAD'])
+                self.assertEqual(run.call_args[1]['stdin'], subprocess.DEVNULL)  # ours is the line to Chrome
             for problem in (FileNotFoundError(), subprocess.TimeoutExpired('xdg-user-dir', 5)):
                 with mock.patch('xvs_host.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
                         mock.patch('subprocess.run', side_effect=problem):

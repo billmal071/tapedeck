@@ -73,7 +73,6 @@ def stop(proc):
 
 
 def wait_for_turn(file):
-    """Hold this file until it is closed. Anyone else who wants it waits."""
     if not WINDOWS:
         return fcntl.flock(file, fcntl.LOCK_EX)
     while True:
@@ -84,7 +83,6 @@ def wait_for_turn(file):
 
 
 def open_ours(path, flags):
-    """Open a file in a folder of ours, but never through a link that someone put there."""
     if not WINDOWS:
         return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
@@ -92,11 +90,10 @@ def open_ours(path, flags):
             raise OSError('a link')
     except FileNotFoundError:
         pass
-    return os.open(path, flags | os.O_BINARY, 0o600)
+    return os.open(path, flags, 0o600)
 
 
 def downloads_folder():
-    """Where this person keeps downloads: it may have been moved, or have a name in their own language."""
     found = ''
     if WINDOWS:
         path = ctypes.c_wchar_p()
@@ -104,7 +101,7 @@ def downloads_folder():
             found = path.value
     elif sys.platform != 'darwin':
         try:
-            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True, timeout=5).stdout).removesuffix('\n')
+            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], stdin=subprocess.DEVNULL, capture_output=True, timeout=5).stdout).removesuffix('\n')
         except (OSError, subprocess.SubprocessError):
             pass
     home = os.path.expanduser('~')
@@ -447,7 +444,6 @@ def remember(out_dir, post, files, own, name, info, whole=True):
 
 
 def plain_name(name):
-    """Is this only the name of a file, and not a way to another folder on any system?"""
     return isinstance(name, str) and name not in ('', '.', '..') and not re.search(r'[/\\:\x00]', name)
 
 
@@ -495,7 +491,6 @@ def safe_name(name):
 
 
 def fit(stem, folder, ext):
-    """Shorten a name to what can be stored, with room for a number."""
     stem = stem.encode()[:180].decode(errors='ignore')  # of the 255 bytes a name may have
     if WINDOWS:  # a whole path may have 259 UTF-16 units
         room = 259 - len(os.path.join(folder, ext).encode('utf-16-le')) // 2 - len(' #99 (99)')
