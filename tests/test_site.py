@@ -4,6 +4,7 @@ import functools, http.server, json, os, re, socket, subprocess, sys, tarfile, t
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_install import APP, ROOT, current, installed, program  # noqa: E402
 import test_install_windows as windows  # noqa: E402
+from tapedeck import MAX_PLAY  # noqa: E402
 from test_page import CHROME  # noqa: E402
 
 SITE = os.path.join(ROOT, '_site')
@@ -39,6 +40,10 @@ class SiteTest(unittest.TestCase):
                 self.assertNotIn('//', url)
                 folder = os.path.dirname(os.path.join(SITE, page))
                 self.assertTrue(os.path.exists(os.path.join(folder, url)), url)
+
+    def test_the_page_gives_the_limit_of_the_tv(self):
+        where = re.search(r'<dt>Where do the videos go\?</dt><dd>(.*?)</dd>', self.read('index.html'))[1]
+        self.assertIn(f'up to {MAX_PLAY // 1024 ** 2} MB', where)
 
     def test_the_lines_people_copy_are_files_we_serve(self):
         lines = [x.replace('<wbr>', '') for x in re.findall(r'<code>([^\n]*?)</code>', self.read('index.html'))]

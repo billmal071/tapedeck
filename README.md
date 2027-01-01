@@ -7,7 +7,7 @@ The easy way to get it, with a demo to try first: https://tapedeck.godofshinobi.
 ## Install (once)
 For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp, ffmpeg and Deno come along, in Tape Deck's own folder. You do not need to be an administrator.
 1. On GitHub press **Code**, then **Download ZIP**, and double-click the file (on Windows, right-click it and choose **Extract All**). Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
-2. Run the Tape Deck installer. It downloads about 100 MB, or about 160 MB on Linux.
+2. Run the Tape Deck installer. It downloads about 100 MB on a Mac, 110 MB on Windows or 160 MB on Linux.
    - **Mac:** open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return.
    - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter. A work computer may not allow this.
    - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first. Browsers from the Snap Store (such as Ubuntu's own Chromium) and Flathub cannot start helpers: use Google Chrome from [google.com/chrome](https://www.google.com/chrome/).

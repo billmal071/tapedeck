@@ -122,5 +122,5 @@ test('knows which login each link needs', () => {
   const need = (...urls) => loginDomains(urls.map((url) => ({ url })));
   assert.deepEqual(need('https://x.com/a/status/1', 'https://x.com/b/status/2'), ['x.com', 'twitter.com']);
   assert.deepEqual(need('https://vm.tiktok.com/Z', 'https://www.instagram.com/p/A', 'https://www.tiktok.com/@a/video/1'), ['tiktok.com', 'instagram.com']);
-  assert.deepEqual(need('https://www.youtube.com/watch?v=aqz-KE-bpKQ'), []); // YouTube can ban an account that is used for this
+  assert.deepEqual(need('https://www.youtube.com/watch?v=aqz-KE-bpKQ'), []);
 });
