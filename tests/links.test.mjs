@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { otherLinks, parseLinks, whose } from '../extension/links.js';
+import { notAVideo, otherLinks, parseLinks, whose } from '../extension/links.js';
 
 test('normalises and dedupes messy input', () => {
   const t = 'look https://twitter.com/ab/status/12?s=20\nhttps://mobile.twitter.com/ab/status/12/video/1 and https://x.com/i/status/34.';
@@ -64,4 +64,16 @@ test('says whose post a link is, as far as the link tells', () => {
   assert.equal(who('https://www.tiktok.com/t/ZMabc'), 'TikTok video');
   assert.equal(who('https://www.instagram.com/reel/A'), 'Instagram reel');
   assert.equal(who('https://www.instagram.com/p/A'), 'Instagram post');
+});
+test('reads the TikTok links that leave out the name', () => {
+  assert.deepEqual(parseLinks('https://www.tiktok.com/@/video/77'), [{ id: 'tiktok:77', url: 'https://www.tiktok.com/@/video/77' }]);
+  assert.equal(whose('https://www.tiktok.com/@/video/77'), 'TikTok video');
+});
+test('tells a wrong kind of link from a site that is not supported', () => {
+  for (const link of ['https://www.instagram.com/share/reel/Abc', 'https://www.tiktok.com/@a/photo/12', 'https://x.com/someone', 'https://instagram.com']) {
+    assert.equal(notAVideo(`https://x.com/a/status/1 ${link}`), true, link);
+  }
+  for (const link of ['https://youtu.be/q', 'https://evilx.com/a', 'https://tiktok.com.evil.io/@a', 'https://x.com/a/status/1', 'no links']) {
+    assert.equal(notAVideo(link), false, link);
+  }
 });

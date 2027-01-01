@@ -4,7 +4,7 @@ from unittest import mock
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, post_id, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
+from xvs_host import build_args, classify, download, full_link, post_id, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -95,6 +95,40 @@ class UnitTest(unittest.TestCase):
                   'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1']:
             self.assertFalse(valid_url(u), u)
 
+    def test_does_not_suggest_the_chrome_login_when_it_is_already_on(self):
+        said = 'ERROR: [Instagram] A: Requested content is not available, rate-limit reached or login required. Use --cookies'
+        self.assertIn('Switch on', classify(said))
+        self.assertNotIn('Switch on', classify(said, use_cookies=True))
+        self.assertIn('Chrome login', classify(said, use_cookies=True))
+
+    def test_short_links_are_followed_to_the_video(self):
+        for leads_to, url in [('https://www.tiktok.com/@some.one/video/77?_r=1', 'https://www.tiktok.com/@some.one/video/77'),
+                              ('https://www.tiktok.com/@/video/77?_r=1', 'https://www.tiktok.com/@/video/77'),
+                              ('https://m.tiktok.com/v/77.html?x=1', 'https://www.tiktok.com/@/video/77')]:
+            with mock.patch('xvs_host.redirect_of', return_value=leads_to):
+                self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), url)
+                self.assertEqual(full_link('https://www.tiktok.com/t/ZMabc'), url)
+                self.assertTrue(valid_url(url))
+        for leads_to in ['', 'https://www.tiktok.com/?_r=1', 'https://evil.io/@a/video/77', 'https://evil.io/?u=https://www.tiktok.com/@a/video/77']:
+            with mock.patch('xvs_host.redirect_of', return_value=leads_to):
+                self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), 'https://vm.tiktok.com/ZMabc', leads_to)
+        with mock.patch('xvs_host.redirect_of', side_effect=AssertionError('asked')):
+            for url in ['https://www.tiktok.com/@a/video/7', 'https://x.com/a/status/1', 'https://www.instagram.com/p/A']:
+                self.assertEqual(full_link(url), url)
+
+    def test_two_short_links_to_one_video_save_it_once(self):
+        def attempt(url, out_dir, *_):
+            path = os.path.join(out_dir, 'a - 77.mp4')
+            open(path, 'w').close()
+            return 0, [path], set(), []
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt) as tries, \
+                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.redirect_of', return_value='https://www.tiktok.com/@a/video/77'):
+            for code in ('ZMa', 'ZMb'):
+                download({'id': code, 'url': f'https://vm.tiktok.com/{code}'}, d, False)
+        self.assertEqual(tries.call_count, 1)
+        last = send.call_args[0][0]
+        self.assertEqual((last['id'], last['state']), ('ZMb', 'skipped'))
+
     def test_each_site_stays_on_its_own_extractors(self):
         def after(flag, url):
             a = build_args(url, '/tmp/o', False)
@@ -109,7 +143,11 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(classify('ERROR: [Instagram] A: There is no video in this post'), 'No video in this post')
         self.assertEqual(classify('ERROR: [TikTok] 1: Requested format is not available. Use --list-formats for a list of available formats'), 'No video in this post')
         self.assertIn('does not lead to a video', classify('ERROR: No suitable extractor found for URL https://www.tiktok.com/?_r=1'))
-        self.assertIn('another network', classify('ERROR: [TikTok] 1: Your IP address is blocked from accessing this post'))
+        # yt-dlp says this for removed and private posts too, so the message must not blame the connection alone.
+        blocked = classify('ERROR: [TikTok] 1: Your IP address is blocked from accessing this post')
+        self.assertIn('removed', blocked)
+        self.assertIn('private', blocked)
+        self.assertIn('connection', blocked)
         self.assertIn('needs a login', classify('ERROR: [Instagram] A: This content is unreachable. Use --cookies, --cookies-from-browser, --username and --password to log in'))
         self.assertIn('install.sh', classify('ERROR: No module named expat; use SimpleXMLTreeBuilder instead'))
 

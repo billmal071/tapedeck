@@ -3,9 +3,13 @@
 Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
 
 ## Install (once)
-1. `brew install yt-dlp ffmpeg python`
-2. `bash helper/install.sh` (run it again after updating the code)
-3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
+For Mac (and Linux, not tried yet), with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder.
+1. Open Terminal in this folder and run `bash helper/install.sh`. It downloads about 60 MB.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
+
+To update, get the new code, run `bash helper/install.sh` again and reload Tape Deck in `chrome://extensions`.
+
+To remove it, take it out of `chrome://extensions` and delete `~/Library/Application Support/Tape Deck` (on Linux, `~/.local/share/tape-deck`). Your videos stay in Downloads.
 
 ## Use
 Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Downloads/Tape Deck`. Keep the tab open until they finish.
@@ -15,9 +19,7 @@ Type a name under the paste box to choose the file name. A post you already save
 **Use my Chrome login** is for private or age-restricted posts. It lets `yt-dlp` read your Chrome cookies on this computer; macOS may ask you to allow it.
 
 ## If downloads start failing
-The sites change often. Run `brew upgrade yt-dlp` (or `uv tool upgrade yt-dlp`).
-
-If Instagram says this computer cannot read the post, run `bash helper/install.sh`: it checks for the cause and says how to fix it.
+The sites change often, and yt-dlp follows them. Run `bash helper/install.sh` again to get the latest one.
 
 ## What works
 Posts on X, videos on TikTok (short links too), and posts and reels on Instagram. Not profiles, stories, live broadcasts or photo slideshows, and not Instagram's `/share/` links: open those first and copy the address.
