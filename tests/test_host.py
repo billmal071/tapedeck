@@ -4,7 +4,7 @@ from unittest import mock
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
+from xvs_host import build_args, classify, post_id, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -83,6 +83,35 @@ class UnitTest(unittest.TestCase):
                   'https://x.com/a/status/1\n--exec=rm', None]:
             self.assertFalse(valid_url(u), u)
         self.assertTrue(valid_url('https://x.com/a/status/1'))
+
+    def test_accepts_tiktok_and_instagram_posts_only(self):
+        for u, post in [('https://www.tiktok.com/@some.one_1/video/698', 'tiktok:698'), ('https://vm.tiktok.com/ZMabc', 'tiktok:ZMabc'),
+                        ('https://www.tiktok.com/t/ZTabc', 'tiktok:ZTabc'), ('https://www.instagram.com/reel/Ch-_8', 'instagram:Ch-_8'),
+                        ('https://www.instagram.com/p/A', 'instagram:A'), ('https://x.com/a/status/12', '12')]:
+            self.assertTrue(valid_url(u), u)
+            self.assertEqual(post_id(u), post)
+        for u in ['https://www.tiktok.com/@a', 'https://www.tiktok.com/@a/live', 'https://www.tiktok.com/music/x-1', 'https://www.instagram.com/a',
+                  'https://www.instagram.com/stories/a/1', 'https://www.instagram.com/p/A/../../x', 'https://www.tiktok.com.evil.io/@a/video/1',
+                  'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1']:
+            self.assertFalse(valid_url(u), u)
+
+    def test_each_site_stays_on_its_own_extractors(self):
+        def after(flag, url):
+            a = build_args(url, '/tmp/o', False)
+            return a[a.index(flag) + 1]
+        self.assertEqual(after('--use-extractors', 'https://vm.tiktok.com/ZMabc'), 'TikTok,vm.tiktok')  # not tiktok:user: a whole account
+        self.assertEqual(after('--use-extractors', 'https://www.instagram.com/p/A'), 'Instagram')
+        # The same handle and link id a person would recognise, whichever field each site puts them in.
+        self.assertTrue(after('-o', 'https://vm.tiktok.com/ZMabc').startswith('%(uploader,channel|TikTok)s - %(id)s'))
+        self.assertTrue(after('-o', 'https://www.instagram.com/p/A').startswith('%(channel,uploader|Instagram)s - %(playlist_id,id)s'))
+
+    def test_reasons_from_tiktok_and_instagram(self):
+        self.assertEqual(classify('ERROR: [Instagram] A: There is no video in this post'), 'No video in this post')
+        self.assertEqual(classify('ERROR: [TikTok] 1: Requested format is not available. Use --list-formats for a list of available formats'), 'No video in this post')
+        self.assertIn('does not lead to a video', classify('ERROR: No suitable extractor found for URL https://www.tiktok.com/?_r=1'))
+        self.assertIn('another network', classify('ERROR: [TikTok] 1: Your IP address is blocked from accessing this post'))
+        self.assertIn('needs a login', classify('ERROR: [Instagram] A: This content is unreachable. Use --cookies, --cookies-from-browser, --username and --password to log in'))
+        self.assertIn('install.sh', classify('ERROR: No module named expat; use SimpleXMLTreeBuilder instead'))
 
     def test_args(self):
         a = build_args('https://x.com/a/status/1', '/tmp/o', False)
@@ -375,6 +404,12 @@ class HostProcessTest(unittest.TestCase):
             self.assertEqual(os.path.dirname(path), out, bad)
             self.assertFalse(os.path.basename(path).startswith('.'), bad)
 
+    def test_sites_with_the_same_number_are_not_mixed_up(self):
+        self.named('771', 'from x')
+        write_message(self.p.stdin, {'type': 'download', 'items': [{'id': 'tiktok:771', 'url': 'https://www.tiktok.com/@a/video/771', 'name': 'from tiktok'}]})
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
+        self.assertEqual(self.in_folder(), ['from tiktok.mp4', 'from x.mp4'])
+
     def in_folder(self):
         return sorted(n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if not n.startswith('.'))
 
@@ -559,8 +594,13 @@ class HostProcessTest(unittest.TestCase):
 
     def test_two_at_a_time(self):
         self.send(*['https://x.com/a/status/4%d' % n for n in range(3)])
-        time.sleep(1)
-        self.assertEqual(len(open(self.log).read().split()), 2)
+        started = lambda: len(open(self.log).read().split()) if os.path.exists(self.log) else 0
+        for _ in range(100):
+            if started() >= 2:
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)  # long enough for a third to start, if it were going to
+        self.assertEqual(started(), 2)
         self.p.stdin.close(); self.p.wait(timeout=10)
 
     def test_sigterm_kills_downloads(self):

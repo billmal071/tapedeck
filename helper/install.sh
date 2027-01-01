@@ -12,8 +12,27 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 
+# Homebrew's Python can be too new for this macOS to read XML, which Instagram needs, so prefer a yt-dlp that can.
+reads_xml() {
+  local first words
+  IFS= read -r first < "$1" || true
+  [[ "$first" == '#!'*python* ]] || return 0  # a standalone program brings its own Python
+  read -r -a words <<< "${first#\#!}"
+  "${words[@]}" -c 'import pyexpat' >/dev/null 2>&1
+}
+ytdlp=""
+while IFS= read -r candidate; do
+  if reads_xml "$candidate"; then ytdlp="$candidate"; break; fi
+done < <(type -ap yt-dlp)
+if [ -z "$ytdlp" ]; then
+  ytdlp="$(command -v yt-dlp)"
+  echo "Note: Instagram will not work yet, and some other posts may fail, because the Python behind $ytdlp does not match this macOS."
+  echo "To fix it, update macOS, or run: uv tool install yt-dlp"
+  echo "Then run this installer again."
+fi
+
 # Chrome starts the helper with a bare PATH, so record where the tools are.
-path="$(dirname "$(command -v yt-dlp)"):$(dirname "$(command -v ffmpeg)"):/usr/bin:/bin"
+path="$(dirname "$ytdlp"):$(dirname "$(command -v ffmpeg)"):/usr/bin:/bin"
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
 case "$(uname)" in
   Darwin) app="$HOME/Library/Application Support/X Video Saver" ;;

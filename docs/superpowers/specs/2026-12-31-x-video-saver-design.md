@@ -30,3 +30,10 @@ Message format, fixed extension ID, file layout, tests.
 
 ## Added after first use
 The owner asked to name videos before saving and to watch them on the page's TV. This replaces "no built-in video player" above. The helper sends a saved file back in pieces over Native Messaging (no server, no new permission), and only `.mp4` files inside the videos folder.
+
+## Added 2027-01-01: TikTok and Instagram
+The goal is now any video from social media. TikTok and Instagram come first; other sites follow the same pattern.
+- Each site is one entry in `SITES` (helper) and `KINDS` (extension): the links accepted, the only `yt-dlp` extractors allowed, and the file name. A link can never reach another site or a whole account.
+- Post ids carry the site's name (`tiktok:123`), except X, so older records still match.
+- Instagram needs a Python that can read XML. Homebrew's can be too new for the installed macOS, so the installer picks a `yt-dlp` that works and says what to do when there is none.
+- Left out for now: stories, profiles, live broadcasts, slideshows and Instagram `/share/` links.

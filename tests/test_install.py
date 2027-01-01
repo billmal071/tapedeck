@@ -1,4 +1,4 @@
-import base64, hashlib, io, json, os, subprocess, sys, tempfile, unittest
+import base64, hashlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
@@ -30,6 +30,42 @@ class InstallTest(unittest.TestCase):
             reply = read_message(io.BytesIO(out))
             self.assertTrue(reply['ytdlp'])
             self.assertTrue(reply['ffmpeg'])
+
+    def install_with(self, *pythons, path=os.environ['PATH']):
+        """Runs the installer with one fake yt-dlp per given Python, and returns its output and the PATH it chose."""
+        with tempfile.TemporaryDirectory() as home:
+            dirs = []
+            for i, python in enumerate(pythons):
+                d = os.path.join(home, f'bin{i}'); os.mkdir(d); dirs.append(d)
+                with open(os.path.join(d, 'yt-dlp'), 'w') as f:
+                    f.write(f'#!{home}/python-{python}\n')
+                os.chmod(f.name, 0o755)
+            for name, code in (('python-good', 0), ('python-broken', 1)):
+                with open(os.path.join(home, name), 'w') as f:
+                    f.write(f'#!/bin/sh\nexit {code}\n')
+                os.chmod(f.name, 0o755)
+            done = subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], capture_output=True, text=True, check=True,
+                                  env=dict(os.environ, HOME=home, PATH=os.pathsep.join(dirs + [path])))
+            app = 'Library/Application Support/X Video Saver' if sys.platform == 'darwin' else '.local/share/x-video-saver'
+            with open(os.path.join(home, app, 'run.sh')) as f:
+                return done.stdout + done.stderr, f.read().replace('\\', '').split('PATH=')[1].split(':')[0].split('/')[-1]
+
+    def test_a_yt_dlp_that_cannot_read_instagram_is_passed_over(self):
+        out, chosen = self.install_with('broken', 'good')
+        self.assertEqual(chosen, 'bin1')
+        self.assertNotIn('Instagram', out)
+
+    def test_it_says_so_when_no_yt_dlp_can_read_instagram(self):
+        with tempfile.TemporaryDirectory() as tools:  # hides any healthy yt-dlp on this computer
+            for tool in ('ffmpeg', 'python3'):
+                os.symlink(shutil.which(tool), os.path.join(tools, tool))
+            out, chosen = self.install_with('broken', path=tools + ':/usr/bin:/bin')
+        self.assertEqual(chosen, 'bin0')
+        self.assertIn('Instagram', out)
+        self.assertIn('uv tool install yt-dlp', out)
+
+    def test_a_working_yt_dlp_stays_first(self):
+        self.assertEqual(self.install_with('good', 'broken')[1], 'bin0')
 
 if __name__ == '__main__':
     unittest.main()

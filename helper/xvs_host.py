@@ -3,8 +3,18 @@
 import base64, fcntl, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
-TEMPLATE = '%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s'
+# One entry per site: its name in our ids, the links we accept (group 1 is the post), the only yt-dlp
+# extractors allowed to handle them, and the file name. The extractors keep a post from leading
+# anywhere else, such as a link card to another site or a short link to somebody's whole account.
+SITES = [
+    ('', re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/(\d+)'),
+     'twitter,twitter:(?!shortener).*', '%(uploader_id)s - %(display_id)s'),
+    ('tiktok:', re.compile(r'https://(?:www\.tiktok\.com/(?:@[\w.-]+/video|t)|v[mt]\.tiktok\.com)/(\w+)', re.A),
+     'TikTok,vm.tiktok', '%(uploader,channel|TikTok)s - %(id)s'),
+    ('instagram:', re.compile(r'https://www\.instagram\.com/(?:p|tv|reel)/([\w-]+)', re.A),
+     'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s'),
+]
+NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has several videos
 
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
@@ -14,7 +24,7 @@ CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
-VERSION = 6  # must match HELPER_VERSION in extension/state.js
+VERSION = 7  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -23,18 +33,32 @@ closing = False
 playing = None  # the latest request to send a video
 
 
+def find_site(url):
+    """(our id for the post, allowed extractors, file name), or None for a link we do not accept."""
+    for prefix, pattern, extractors, name in SITES:
+        match = pattern.fullmatch(url) if isinstance(url, str) else None
+        if match:
+            return prefix + match[1], extractors, name + NUMBER_AND_TYPE
+    return None
+
+
 def valid_url(url):
-    return isinstance(url, str) and POST.fullmatch(url) is not None
+    return find_site(url) is not None
+
+
+def post_id(url):
+    return find_site(url)[0]
 
 
 def build_args(url, out_dir, use_cookies):
+    _, extractors, template = find_site(url)
     args = ['yt-dlp', '--ignore-config', '--no-quiet', '--newline', '--no-simulate',
             '--progress-template', 'download:XVS %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
             '--print', 'before_dl:XVSINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
             '--print', 'after_move:XVSFILE %(filepath)s',
-            '--use-extractors', 'twitter,twitter:(?!shortener).*',  # never follow a post's links off X
+            '--use-extractors', extractors,
             '--match-filters', '!is_live',  # a live broadcast would record without end
-            '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', TEMPLATE]
+            '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', template]
     if use_cookies:
         args += ['--cookies-from-browser', 'chrome']
     return args + ['--', url]
@@ -50,8 +74,14 @@ def classify(output):
     errors = [line[6:].strip() for line in output.splitlines() if line.startswith('ERROR:')]
     error = errors[-1] if errors else ''
     low = error.lower()
-    if 'no video could be found' in low or 'no video formats found' in low or 'no suitable extractor' in low:
+    if 'no suitable extractor found for url https://www.tiktok.com' in low:  # a dead short link, or a slideshow
+        return 'This TikTok link does not lead to a video. It may have been removed.'
+    if re.search(r'no video could be found|no video formats found|no suitable extractor|there is no video|requested format is not available', low):
         return 'No video in this post'
+    if 'ip address is blocked' in low:
+        return 'TikTok refused to show this post on your connection. Try again on another network.'
+    if 'no module named expat' in low:
+        return 'yt-dlp on this computer cannot read this post. Run helper/install.sh to see how to fix it.'
     # Reading cookies started but never reported how many it got.
     unread = 'Extracting cookies from' in output and not re.search(r'Extracted \d+ cookies', output)
     needs_login = re.search(r'authentication|\blog ?in\b|logged.in|nsfw|age-restricted|protected|--cookies', low)
@@ -134,12 +164,12 @@ def download(item, out_dir, use_cookies):
         send({'type': 'status', 'id': item.get('id'), 'state': state, **extra})
 
     if not valid_url(item.get('url')):
-        return status('failed', error='Not an X post link')
-    post, name = item['url'].rsplit('/', 1)[1], safe_name(item.get('name'))
+        return status('failed', error='Not a link to a post on X, TikTok or Instagram')
+    post, name = post_id(item['url']), safe_name(item.get('name'))
     # Two tabs fetching one post would share a .part file, so they take turns.
     try:
         os.makedirs(LOCKS, mode=0o700, exist_ok=True)
-        fd = os.open(os.path.join(LOCKS, post + '.lock'),
+        fd = os.open(os.path.join(LOCKS, post.replace(':', '-') + '.lock'),
                      os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         turn = os.fdopen(fd, 'w')
         fcntl.flock(turn, fcntl.LOCK_EX)
@@ -197,7 +227,7 @@ def report(code, files, already, log, use_cookies, status, name=''):
             error = "Live broadcasts can't be saved. Try again after it ends."
 
         if error == 'No video in this post' and not use_cookies:
-            error += '. If you can see one on X, switch on "Use my Chrome login".'
+            error += '. If you can see one yourself, switch on "Use my Chrome login".'
         status('failed', error=error)
 
 

@@ -43,7 +43,15 @@ test('a length in bare seconds reads as a time', () => {
   assert.equal(clock('2:10'), '2:10');
   assert.equal(clock(undefined), '');
 });
-test('only thumbnails from X are loaded', () => {
+test('thumbnails from TikTok and Instagram are loaded', () => {
+  for (const good of ['https://p16-common-sign.tiktokcdn.com/a.image?x=1', 'https://p19.tiktokcdn-us.com/a', 'https://scontent-los4-1.cdninstagram.com/v/a.jpg', 'https://instagram.flos1-1.fna.fbcdn.net/a.jpg']) {
+    assert.equal(safeThumbnail(good), good);
+  }
+  for (const bad of ['https://tiktokcdn.com.evil.io/a', 'https://evil.io/x.tiktokcdn.com/a', 'https://eviltiktokcdn.com/a', 'https://a@evil.io/.fbcdn.net/', 'http://a.fbcdn.net/a', 7]) {
+    assert.equal(safeThumbnail(bad), '', String(bad));
+  }
+});
+test('only thumbnails from known sites are loaded', () => {
   assert.equal(safeThumbnail('https://pbs.twimg.com/a.jpg'), 'https://pbs.twimg.com/a.jpg');
   for (const bad of ['https://evil.com/a.jpg', 'http://pbs.twimg.com/a.jpg', 'https://pbs.twimg.com.evil.com/a', undefined]) {
     assert.equal(safeThumbnail(bad), '');

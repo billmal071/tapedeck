@@ -26,7 +26,8 @@ export function describe({ state, percent = 0, part = 1, files = [], error, retr
   return files.length > 1 ? `${label} ${files.length} videos: ${names}` : `${label} as ${names}`;
 }
 
-export const safeThumbnail = (url) => (url?.startsWith('https://pbs.twimg.com/') ? url : '');
+const PICTURES = /^https:\/\/(?:pbs\.twimg\.com|[\w.-]+\.(?:tiktokcdn(?:-us|-eu)?\.com|cdninstagram\.com|fbcdn\.net))\//;
+export const safeThumbnail = (url) => (typeof url === 'string' && PICTURES.test(url) ? url : '');
 
 export const postText = (text = '') => text.replace(/(\s*https:\/\/t\.co\/\w+)+\s*$/, '').trim();
 
@@ -78,6 +79,6 @@ export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
 // Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
-export const HELPER_VERSION = 6;
+export const HELPER_VERSION = 7;
 export const OUTDATED = 'The helper is out of date. Run helper/install.sh, then reload this page.';
 export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run helper/install.sh, then reload this page.';
