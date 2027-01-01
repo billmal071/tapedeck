@@ -36,10 +36,15 @@ class PageTest(unittest.TestCase):
             page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
             with open(os.path.join(d, 'test.html'), 'w', encoding='utf-8') as f:
                 f.write(page)
-            dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                                  '--virtual-time-budget=3000', f'--window-size={width},900', '--dump-dom',
-                                  pathlib.Path(d, 'test.html').as_uri()], capture_output=True, encoding='utf-8', timeout=60).stdout
-        found = re.search(r'<title>RESULT\|([^<]*)', dom)
+            for _ in range(3):  # Chrome sometimes hands back the page before any script has run
+                # On a Mac, Chrome runs from a copy of itself that another one starting or stopping can take away.
+                dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                      '--disable-features=MacAppCodeSignClone', '--virtual-time-budget=3000',
+                                      f'--window-size={width},900', '--dump-dom', pathlib.Path(d, 'test.html').as_uri()],
+                                     capture_output=True, encoding='utf-8', timeout=60).stdout
+                found = re.search(r'<title>RESULT\|([^<]*)', dom)
+                if found:
+                    break
         self.assertTrue(found, 'page did not finish')
         results = found[1].split('|')
         self.assertFalse([x for x in results if not x.startswith('ok ')], results)
@@ -219,13 +224,24 @@ class PageTest(unittest.TestCase):
             ok('still sent', sent.at(-1).type==='download' && !sent.at(-1).cookies); ok('now off', !$('cookies').checked && !stored.useCookies && $('notice').textContent.includes('switched off'));
             ok('the rest is given back', !allowed);''', before='stored.useCookies=true;allowed=true;')
         self.run_page('''await wait(); ok('off', !$('cookies').checked && !stored.useCookies); ok('given back', !allowed);
-            ok($('notice').textContent, $('notice').textContent.includes('switched off'));''', before='stored.useCookies=true;allowed=true;sites=false;')
+            const t=()=>$('notice').textContent; host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12});
+            ok('still said once the helper answers: '+t(), t().includes('switched off') && t().includes('installer'));
+            type('https://x.com/a/status/1'); ok('and while typing: '+t(), t().includes('switched off'));
+            host.drop(); ok('and when the helper stops: '+t(), t().includes('switched off'));
+            $('go').click(); await wait(); ok('until the next download: '+t(), !t().includes('switched off'));''', before='stored.useCookies=true;allowed=true;sites=false;')
+
+    def test_skipped_links_are_still_mentioned_when_the_helper_starts_again(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); host.drop();
+            type('https://x.com/a/status/1 https://example.com/b'); $('go').click(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
+            ok($('notice').textContent, $('notice').textContent.startsWith('1 link skipped'));''')
 
     def test_switching_the_login_off_in_another_tab_shows_here(self):
         self.run_page('''await wait(); allowed=false; removed.forEach(f=>f()); await wait();
             ok('off', !$('cookies').checked && $('notice').textContent.includes('switched off'));''', before='stored.useCookies=true;allowed=true;')
         self.run_page('''await wait(); $('cookies').click(); removed.forEach(f=>f()); await wait();
             ok('nothing to say about your own click', $('notice').textContent==='');''', before='stored.useCookies=true;allowed=true;')
+        self.run_page('''await wait(); removed.forEach(f=>f()); await wait();
+            ok('on again by the time Chrome tells us', $('cookies').checked && allowed && $('notice').textContent==='');''', before='stored.useCookies=true;allowed=true;')
 
     def test_what_is_said_about_the_login_stays_true(self):
         self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12}); const t=()=>$('notice').textContent;

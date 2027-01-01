@@ -19,7 +19,11 @@ const cards = new Map();
 const batch = new Map(); // id -> row, for everything asked for since the queue was last empty
 let rows = new Map();
 let port = null;
-let setupProblem = '';
+const notices = { setup: '', login: '', links: '' }; // what the page has to say, each until it is settled
+function note(changes) {
+  Object.assign(notices, changes);
+  $('notice').textContent = Object.values(notices).filter(Boolean).join(' ');
+}
 let picked = null;
 let names = JSON.parse(sessionStorage.getItem('names') ?? '{}'); // post id -> chosen file name
 let playing = null; // { id, files, from, index, token, url }, plus pieces and percent while loading
@@ -84,7 +88,7 @@ function load(index) {
 }
 
 function watch(id) {
-  if (setupProblem === OUTDATED) { // it would not understand the request
+  if (notices.setup === OUTDATED) { // it would not understand the request
     $('notice').textContent = OUTDATED;
     return;
   }
@@ -247,7 +251,7 @@ function showLogin(on) {
 function loginTaken() {
   showLogin(false);
   chrome.permissions.remove(LOGIN).catch(() => {}); // what is left of it
-  $('notice').textContent = [$('notice').textContent, 'Chrome no longer shares your login, so it is switched off.'].filter(Boolean).join(' ');
+  note({ login: 'Chrome no longer shares your login, so it is switched off.' });
 }
 
 async function readLogin(items) {
@@ -286,9 +290,8 @@ function backToQueue() {
 function submit() {
   const items = toQueue(parseLinks($('links').value), rows);
   if (!items.length) return;
-  const skipped = skippedNote($('links').value);
+  note({ login: '', links: skippedNote($('links').value) });
   $('links').value = '';
-  $('notice').textContent = [setupProblem, skipped].filter(Boolean).join(' ');
   $('links').focus({ preventScroll: true }); // the button or name box just used is going away
   start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
   updateButton();
@@ -300,8 +303,7 @@ function connect() {
   port.onMessage.addListener((msg) => {
     if (msg.type === 'ready') {
       ready = true;
-      setupProblem = msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : MISSING_TOOLS;
-      $('notice').textContent = setupProblem;
+      note({ setup: msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : MISSING_TOOLS });
       return;
     }
     if (msg.type === 'chunk') return receive(msg);
@@ -324,8 +326,8 @@ function connect() {
     void chrome.runtime.lastError;
     port = null;
     if (playing?.pieces) stopPlaying();
-    if (!ready) setupProblem = SETUP;
-    $('notice').textContent = disconnectNotice(ready);
+    if (!ready) notices.setup = SETUP;
+    $('notice').textContent = [disconnectNotice(ready), notices.login].filter(Boolean).join(' ');
     const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading');
     for (const r of unfinished) {
       rows = applyStatus(rows, { id: r.id, state: 'failed', error: 'The helper stopped' });
@@ -343,9 +345,9 @@ function connect() {
 
 $('links').addEventListener('input', () => {
   const text = $('links').value.trim();
-  $('notice').textContent = text && !parseLinks(text).length
+  note({ links: text && !parseLinks(text).length
     ? notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.'
-    : [setupProblem, skippedNote(text)].filter(Boolean).join(' ');
+    : skippedNote(text) });
   keepDraft();
   updateButton();
 });
@@ -380,11 +382,12 @@ $('tv-video').addEventListener('play', () => { if (playing) playing.over = false
 $('cookies').addEventListener('change', async () => {
   if (!$('cookies').checked) {
     chrome.permissions.remove(LOGIN).catch(() => {});
+    note({ login: '' });
     return showLogin(false);
   }
   const allowed = await chrome.permissions.request(LOGIN).catch(() => false);
   showLogin(allowed);
-  $('notice').textContent = [setupProblem, allowed ? '' : 'Chrome did not get permission to share your login, so it stays off.'].filter(Boolean).join(' ');
+  note({ login: allowed ? '' : 'Chrome did not get permission to share your login, so it stays off.' });
 });
 chrome.permissions.onRemoved.addListener(async () => {
   if ($('cookies').checked && !await chrome.permissions.contains(LOGIN) && $('cookies').checked) loginTaken();

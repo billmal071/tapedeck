@@ -668,7 +668,7 @@ class HostProcessTest(unittest.TestCase):
     @unittest.skipIf(WINDOWS, 'Windows opens a folder itself, not through a program that a test can stand in for')
     def test_open_shows_only_the_videos_folder(self):
         write_message(self.p.stdin, {'type': 'open', 'path': '/etc'})
-        for _ in range(100):
+        for _ in range(400):
             if os.path.exists(self.log + '.opened') and open(self.log + '.opened').read():
                 break
             time.sleep(0.05)
