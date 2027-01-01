@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets up Tape Deck's helper. Everything it needs goes in its own folder, and Chrome is told where that is.
-# Run it again to update.
+# Run it again to update: a new copy is made beside the old one, and Chrome moves to it once it works.
 set -euo pipefail
+unset CDPATH  # it makes cd print
 here="$(cd "$(dirname "$0")" && pwd)"
 folder="${1:-$(cd "$here/../extension" && pwd)}"  # where the person will find the extension
 
@@ -28,52 +29,62 @@ old_videos="$HOME/Downloads/X Videos"
 videos="$HOME/Downloads/Tape Deck"
 
 stop() { echo "$1" >&2; exit 1; }
-offline="Could not download what Tape Deck needs. Check your internet connection, then run this again."
+no_download="Could not get what Tape Deck needs. Check your internet connection and free space, then run this again. Nothing was changed."
 
 if [ -e "$videos" ] && [ ! -d "$videos" ]; then
   stop "Downloads/Tape Deck is a file, so videos cannot be saved there. Rename it, then run this again. Nothing was changed."
 fi
 # Moving the videos folder would break downloads the old helper still has running.
-case "$(ps -axwwo args=)" in
-  *"$old_app/xvs_host.py"*) stop "Let any downloads finish, close the X Video Saver tab in Chrome, then run this again. Nothing was changed." ;;
-esac
+old_tab_open() { case "$(ps -axwwo args=)" in *"$old_app/xvs_host.py"*) ;; *) return 1 ;; esac; }
+if old_tab_open; then
+  stop "Let any downloads finish, close the X Video Saver tab in Chrome, then run this again. Nothing was changed."
+fi
 
 matches() {  # is file $2 the one with checksum $1?
   if command -v shasum >/dev/null; then echo "$1  $2" | shasum -a 256 -c - >/dev/null 2>&1
   else echo "$1  $2" | sha256sum -c - >/dev/null 2>&1; fi
 }
 
-python_home="$app/python-$python_version"
-python="$python_home/bin/python3"
-if [ ! -x "$python" ]; then
+current="$(sed -n 's/^# runtime: //p' "$app/run.sh" 2>/dev/null | head -1)" || true
+mkdir -p "$app"
+runtime="$(mktemp -d "$app/runtime-$python_version.XXXXXX")"
+python="$runtime/python/bin/python3"
+discard() {  # unless Chrome already uses it
+  grep -qxF "# runtime: ${runtime##*/}" "$app/run.sh" 2>/dev/null || rm -rf "$runtime"
+  rmdir "$app" 2>/dev/null || true
+}
+trap discard EXIT
+trap 'echo "Stopped. Nothing was changed." >&2 || true; exit 130' INT HUP TERM
+
+if [[ "$current" == "runtime-$python_version."* && "$current" != */* ]] && "$app/$current/python/bin/python3" -I -m pip --version >/dev/null 2>&1; then
+  cp -R "$app/$current/python" "$runtime/python" || stop "$no_download"
+else
   echo "Downloading what Tape Deck needs (about 60 MB)."
-  mkdir -p "$app"
-  work="$(mktemp -d "$app/download.XXXXXX")"
-  trap 'rm -rf "$work"; rmdir "$app" 2>/dev/null || true' EXIT
-  curl -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o "$work/python.tar.gz" \
+  curl -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o "$runtime/python.tar.gz" \
     "https://github.com/astral-sh/python-build-standalone/releases/download/${python_version#*+}/cpython-${python_version/+/%2B}-$build-install_only_stripped.tar.gz" \
-    || stop "$offline"
-  matches "$sum" "$work/python.tar.gz" || stop "The download was not the file it should be, so it was not used. Run this again."
-  tar -xzf "$work/python.tar.gz" -C "$work"
-  rm -rf "$python_home"
-  mv "$work/python" "$python_home"
+    || stop "$no_download"
+  matches "$sum" "$runtime/python.tar.gz" || stop "The download was not the file it should be, so it was not used. Run this again."
+  tar -xzf "$runtime/python.tar.gz" -C "$runtime" || stop "$no_download"
+  rm "$runtime/python.tar.gz"
 fi
 
 echo "Getting the latest yt-dlp and ffmpeg. This can take a minute or two."
-"$python" -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --only-binary :all: \
-  --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || stop "$offline"
+PIP_CONFIG_FILE=/dev/null "$python" -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --only-binary :all: \
+  --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || stop "$no_download"
 ffmpeg="$(env -u IMAGEIO_FFMPEG_EXE "$python" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
 
-mkdir -p "$app/bin"
-printf '#!/bin/bash\nexec %q -I -m yt_dlp "$@"\n' "$python" > "$app/bin/yt-dlp"
-chmod +x "$app/bin/yt-dlp"
-ln -sf "$ffmpeg" "$app/bin/ffmpeg"
-"$app/bin/yt-dlp" --version >/dev/null && "$app/bin/ffmpeg" -version >/dev/null || stop "yt-dlp or ffmpeg does not run on this computer."
+mkdir "$runtime/bin"
+printf '#!/bin/bash\nexec %q -I -m yt_dlp "$@"\n' "$python" > "$runtime/bin/yt-dlp"
+chmod +x "$runtime/bin/yt-dlp"
+ln -s "$ffmpeg" "$runtime/bin/ffmpeg"
+"$runtime/bin/yt-dlp" --version >/dev/null && "$runtime/bin/ffmpeg" -version >/dev/null && "$python" -I -c 'import pyexpat' \
+  || stop "yt-dlp or ffmpeg does not run on this computer. Nothing was changed."
 
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
-cp "$here/xvs_host.py" "$app/xvs_host.py"
-printf '#!/bin/bash\nexport PATH=%q\nexec %q -I %q\n' "$app/bin:/usr/bin:/bin" "$python" "$app/xvs_host.py" > "$app/run.sh"
-chmod +x "$app/run.sh"
+cp "$here/xvs_host.py" "$runtime/xvs_host.py"
+printf '#!/bin/bash\n# runtime: %s\nexport PATH=%q TAPE_DECK=%q\nexec %q -I %q\n' \
+  "${runtime##*/}" "$runtime/bin:/usr/bin:/bin" "$app" "$python" "$runtime/xvs_host.py" > "$runtime/run.sh"
+chmod +x "$runtime/run.sh"
 
 mkdir -p "$chrome/NativeMessagingHosts"
 "$python" -I - "$here" "$chrome/NativeMessagingHosts/dev.godofshinobi.xvs.json" "$app/run.sh" <<'PY'
@@ -87,23 +98,35 @@ with open(target, 'w') as f:
                'type': 'stdio', 'allowed_origins': [f'chrome-extension://{ext_id}/']}, f, indent=2)
 PY
 
-for other in "$app"/python-*; do  # from an earlier version of this installer
-  [ "$other" = "$python_home" ] || rm -rf "$other"
+mv -f "$runtime/run.sh" "$app/run.sh"  # the switch
+trap - EXIT INT HUP TERM
+rm -f "$app/xvs_host.py"  # where the first version kept it
+
+# An open tab may still use an older copy, and another installer may be making a new one.
+in_use="$(ps -axwwo args=)"
+for other in "$app"/runtime-*; do
+  if [ "$other" != "$runtime" ] && [ -n "$(find "$other" -maxdepth 0 -mmin +60)" ] && [[ "$in_use" != *"$other/"* ]]; then
+    rm -rf "$other"
+  fi
 done
 
 # This was called X Video Saver at first. Bring its videos along, and clear away only what its installer made.
-if [ -d "$old_videos" ] && [ ! -e "$videos" ]; then
-  if mv "$old_videos" "$videos"; then
-    echo "Your saved videos are now in Downloads/Tape Deck (it was Downloads/X Videos)."
-  else
-    echo "Could not move your saved videos. They are still in Downloads/X Videos. New ones go to Downloads/Tape Deck." >&2
+if old_tab_open; then
+  echo "An X Video Saver tab was opened meanwhile, so your older videos are still in Downloads/X Videos. Close it, then run this again to move them." >&2
+else
+  if [ -d "$old_videos" ] && [ ! -e "$videos" ]; then
+    if mv "$old_videos" "$videos"; then
+      echo "Your saved videos are now in Downloads/Tape Deck (it was Downloads/X Videos)."
+    else
+      echo "Could not move your saved videos. They are still in Downloads/X Videos. New ones go to Downloads/Tape Deck." >&2
+    fi
+  elif [ -d "$old_videos" ]; then
+    echo "Older videos are still in Downloads/X Videos. New ones go to Downloads/Tape Deck."
   fi
-elif [ -d "$old_videos" ]; then
-  echo "Older videos are still in Downloads/X Videos. New ones go to Downloads/Tape Deck."
-fi
-if [ -d "$old_app" ]; then
-  rm -f "$old_app/xvs_host.py" "$old_app/run.sh" "$old_app"/.locks/*.lock
-  rmdir "$old_app/.locks" "$old_app" 2>/dev/null || true
+  if [ -d "$old_app" ]; then
+    rm -f "$old_app/xvs_host.py" "$old_app/run.sh" "$old_app"/.locks/*.lock
+    rmdir "$old_app/.locks" "$old_app" 2>/dev/null || true
+  fi
 fi
 
 echo "Tape Deck's helper is ready. Next, in Chrome: open chrome://extensions and reload Tape Deck."

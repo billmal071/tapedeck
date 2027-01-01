@@ -1,10 +1,10 @@
-import base64, http.cookiejar, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+import base64, http.client, http.cookiejar, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, clear_old_logins, download, full_link, post_id, clear_old_locks, read_message, rename, safe_name, valid_url, write_login, write_message  # noqa: E402
+from xvs_host import build_args, classify, clear_old_logins, download, full_link, post_id, clear_old_locks, read_message, redirect_of, rename, safe_name, valid_url, write_login, write_message  # noqa: E402
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -24,6 +24,8 @@ def finished(path):
 open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
+if url.endswith('/17'):
+    sys.exit('ERROR: [twitter] 17: NSFW tweet requires authentication. Use --cookies')
 if url.endswith('/3'):
     print('[download] ' + out + '/x.mp4 has already been downloaded'); finished(out + '/x.mp4'); sys.exit()
 if url.split('/')[-1].startswith('4'):
@@ -115,6 +117,59 @@ class UnitTest(unittest.TestCase):
         with mock.patch('xvs_host.redirect_of', side_effect=AssertionError('asked')):
             for url in ['https://www.tiktok.com/@a/video/7', 'https://x.com/a/status/1', 'https://www.instagram.com/p/A']:
                 self.assertEqual(full_link(url), url)
+
+    def site(self, answer):
+        """A local web server that answers one request, and a patch that makes the helper use it."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                answer(self)
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        return mock.patch('http.client.HTTPSConnection', lambda host, **k: http.client.HTTPConnection('127.0.0.1', server.server_port, **k))
+
+    def test_asks_the_site_where_a_short_link_leads(self):
+        def moved(request):
+            request.send_response(301); request.send_header('Location', f'https://www.tiktok.com/@a/video/77?from={request.path}'); request.end_headers()
+        with self.site(moved):
+            self.assertEqual(redirect_of('https://vm.tiktok.com/ZMabc'), 'https://www.tiktok.com/@a/video/77?from=/ZMabc')
+        def plain(request):
+            request.send_response(200); request.end_headers()
+        with self.site(plain):
+            self.assertEqual(redirect_of('https://vm.tiktok.com/ZMabc'), '')
+        for problem in (OSError('offline'), http.client.BadStatusLine('x')):
+            with mock.patch('http.client.HTTPSConnection', side_effect=problem):
+                self.assertEqual(redirect_of('https://vm.tiktok.com/ZMabc'), '')
+
+    def test_a_silent_site_does_not_hold_up_a_short_link(self):
+        with self.site(lambda request: time.sleep(5)), mock.patch('xvs_host.FOLLOW_SECONDS', 0.3):
+            start = time.time()
+            self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), 'https://vm.tiktok.com/ZMabc')
+            self.assertLess(time.time() - start, 2)
+
+    def test_a_site_with_many_silent_addresses_does_not_either(self):
+        with mock.patch('xvs_host.redirect_of', side_effect=lambda url: time.sleep(3) or ''), mock.patch('xvs_host.FOLLOW_SECONDS', 0.3):
+            start = time.time()
+            self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), 'https://vm.tiktok.com/ZMabc')
+            self.assertLess(time.time() - start, 2)
+
+    def test_a_short_link_saved_before_it_could_be_followed_is_not_saved_again(self):
+        def attempt(url, out_dir, *_):
+            path = os.path.join(out_dir, 'a - 77.mp4'); open(path, 'w').close()
+            return 0, [path], set(), []
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt) as tries, \
+                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')):
+            for leads_to in ('', 'https://www.tiktok.com/@a/video/77', 'https://www.tiktok.com/@a/video/77'):
+                with mock.patch('xvs_host.redirect_of', return_value=leads_to):
+                    download({'id': '1', 'url': 'https://vm.tiktok.com/ZMa', 'name': 'Birthday' if not leads_to else None}, d, False)
+            self.assertEqual(tries.call_count, 1)
+            self.assertEqual(send.call_args[0][0]['files'], [os.path.join(d, 'Birthday.mp4')])
+            self.assertEqual([n for n in os.listdir(d) if n.endswith('.mp4')], ['Birthday.mp4'])
+            with mock.patch('xvs_host.redirect_of', side_effect=AssertionError('asked')):  # the full link finds it too
+                download({'id': '2', 'url': 'https://www.tiktok.com/@a/video/77'}, d, False)
+            self.assertEqual(tries.call_count, 1)
 
     def test_two_short_links_to_one_video_save_it_once(self):
         def attempt(url, out_dir, *_):
@@ -347,6 +402,8 @@ class HostProcessTest(unittest.TestCase):
         write_message(self.p.stdin, {'type': 'download', 'cookies': self.LOGIN,
                                      'items': [{'id': '0', 'url': 'https://x.com/a/status/2'}]})
         self.assertEqual(self.finish()[-1]['error'], 'No video in this post')
+        write_message(self.p.stdin, {'type': 'download', 'cookies': self.LOGIN, 'items': [{'id': '1', 'url': 'https://x.com/a/status/17'}]})
+        self.assertIn('even with your Chrome login', self.finish()[-1]['error'])
 
     def test_post_details_are_sent_for_the_card(self):
         self.send('https://x.com/a/status/8')
