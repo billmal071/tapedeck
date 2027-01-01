@@ -7,13 +7,13 @@ The easy way to get it, with a demo to try first: https://tapedeck.godofshinobi.
 ## Install (once)
 For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder. You do not need to be an administrator.
 1. On GitHub press **Code**, then **Download ZIP**, and double-click the file (on Windows, right-click it and choose **Extract All**). Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
-2. Run the Tape Deck installer. It downloads about 70 MB.
+2. Run the Tape Deck installer. It downloads about 70 MB, or about 120 MB on Linux.
    - **Mac:** open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return.
-   - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter.
-   - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first.
+   - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter. A work computer may not allow this.
+   - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first. Browsers from the Snap Store (such as Ubuntu's own Chromium) and Flathub cannot start helpers: use Google Chrome from [google.com/chrome](https://www.google.com/chrome/).
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
-To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If an update fails or you stop it, the version you had keeps working.
+To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If the installer fails or you stop it, the helper you had stays as it was: run the installer again when you can.
 
 To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's. Your videos stay in Downloads.
 - **Mac:** in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck`.
@@ -28,7 +28,7 @@ Type a name under the paste box to choose the file name. A post you already save
 **Use my Chrome login** is for private or age-restricted posts. The first time you switch it on, Chrome asks whether Tape Deck may use your data on X, TikTok and Instagram. It then passes along only the login for the site a video is on, and only to the helper on this computer. That login sits in a file only you can read while `yt-dlp` uses it, and is deleted straight after. Switching it off gives the permission back.
 
 ## If downloads start failing
-The sites change often, and yt-dlp follows them. Run the installer again to get the latest one.
+The sites change often, and yt-dlp follows them. Run the installer again (step 2 above) to get the latest one.
 
 ## What works
 Posts on X, videos on TikTok (short links too), and posts and reels on Instagram. Not profiles, stories, live broadcasts or photo slideshows, and not Instagram's `/share/` links: open those first and copy the address.

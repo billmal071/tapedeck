@@ -1,4 +1,4 @@
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from tests import test_install as mac  # noqa: E402
@@ -70,7 +70,9 @@ class LinuxInstallTest(unittest.TestCase):
             for name in os.listdir(folder):
                 if name not in missing and not os.path.lexists(os.path.join(self.tools, name)):
                     os.symlink(os.path.join(folder, name), os.path.join(self.tools, name))
-        os.remove(os.path.join(self.tools, 'curl'))
+        for name in missing:
+            if os.path.lexists(os.path.join(self.tools, name)):
+                os.remove(os.path.join(self.tools, name))
 
     def test_wget_is_used_where_there_is_no_curl(self):
         with open(os.path.join(self.tools, 'curl')) as f:
@@ -87,6 +89,55 @@ class LinuxInstallTest(unittest.TestCase):
         self.assertIn('sudo apt install curl', said)
         self.assertNotIn('internet connection', said)
         self.assertEqual(os.listdir(self.home), [])
+
+    def test_says_how_much_it_downloads(self):
+        self.assertIn('about 120 MB', self.install().stdout)
+
+    SEALED = {'snap/chromium': 'Chromium from the Snap Store', '.var/app/com.google.Chrome': 'Google Chrome from Flathub',
+              '.var/app/org.chromium.Chromium': 'Chromium from Flathub'}
+
+    def test_a_browser_that_cannot_start_helpers_is_not_called_ready(self):
+        self.only_without('google-chrome', 'google-chrome-stable')
+        for folder, name in self.SEALED.items():
+            with self.subTest(folder):
+                os.makedirs(os.path.join(self.home, folder))
+                for _ in range(2):  # the first run makes a folder for Chrome, which is no sign of Chrome
+                    said = self.install(PATH=self.tools).stdout
+                    self.assertIn(f'{name} cannot start helpers', said)
+                    self.assertIn('Google Chrome from google.com/chrome works', said)
+                    self.assertNotIn('helper is ready', said)
+                shutil.rmtree(os.path.join(self.home, folder))
+
+    def test_it_is_only_a_note_where_another_browser_works(self):
+        self.only_without('google-chrome', 'google-chrome-stable')
+        os.makedirs(os.path.join(self.home, 'snap/chromium'))
+        for sign in ('.config/google-chrome/Local State', '.config/chromium/Local State', 'google-chrome-stable'):
+            with self.subTest(sign):
+                path = os.path.join(self.home, sign) if '/' in sign else os.path.join(self.tools, sign)
+                mac.program(path, '')
+                said = self.install(PATH=self.tools).stdout
+                self.assertIn('helper is ready', said)
+                self.assertIn('Chromium from the Snap Store cannot start helpers', said)
+                os.remove(path)
+                shutil.rmtree(os.path.join(self.home, '.config'))
+
+    def test_nothing_is_said_about_browsers_that_are_not_there(self):
+        self.assertNotIn('cannot start helpers', self.install().stdout)
+
+    def test_a_computer_without_ps_is_no_problem(self):
+        self.install()
+        app, hours_ago = os.path.join(self.home, '.local/share/tape-deck'), (time.time() - 7200,) * 2
+        busy, old = (os.path.join(app, 'runtime-3.12.0.' + n) for n in ('busy José', 'old'))
+        for folder in (busy, old):
+            mac.program(os.path.join(folder, 'xvs_host.py'), 'import sys; print(1, flush=True); sys.stdin.read()')
+            os.utime(folder, hours_ago)
+        self.only_without('ps')
+        with subprocess.Popen([sys.executable, os.path.join(busy, 'xvs_host.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as running:
+            running.stdout.readline()
+            self.assertIn('helper is ready', self.install(PATH=self.tools).stdout)
+            running.stdin.close()
+        self.assertTrue(os.path.exists(busy))
+        self.assertEqual(os.path.exists(old), not os.path.isdir('/proc'))  # a Mac has no other way to tell what is running
 
 
 if __name__ == '__main__':
