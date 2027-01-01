@@ -17,12 +17,14 @@ get cookies(){return allowed?{getAll:async({domain})=>sites?jar.filter(c=>c.doma
 runtime:{connectNative:()=>({onMessage:{addListener:f=>host.message=f},onDisconnect:{addListener:f=>host.drop=f},postMessage:m=>sent.push(m)})}};
 </script>'''
 
-STEPS = r'''<script>setTimeout(()=>{const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
+# The page connects to the helper as it starts. Steps that ran before that would have their result overwritten.
+STEPS = r'''<script>const begin=()=>host.message?setTimeout(steps,100):setTimeout(begin,20);begin();
+function steps(){const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
 const type=v=>{$('links').value=v;$('links').dispatchEvent(new Event('input'))};
 const st=(id,o)=>host.message({type:'status',id,...o});
 const wait=(ms=30)=>new Promise(f=>setTimeout(f,ms));
 (async()=>{try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
-document.title='RESULT|'+r.join('|')})()},300);</script>'''
+document.title='RESULT|'+r.join('|')})()}</script>'''
 
 
 @unittest.skipUnless(CHROME, 'needs Google Chrome')
@@ -36,15 +38,12 @@ class PageTest(unittest.TestCase):
             page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
             with open(os.path.join(d, 'test.html'), 'w', encoding='utf-8') as f:
                 f.write(page)
-            for _ in range(3):  # Chrome sometimes hands back the page before any script has run
-                # On a Mac, Chrome runs from a copy of itself that another one starting or stopping can take away.
-                dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                                      '--disable-features=MacAppCodeSignClone', '--virtual-time-budget=3000',
-                                      f'--window-size={width},900', '--dump-dom', pathlib.Path(d, 'test.html').as_uri()],
-                                     capture_output=True, encoding='utf-8', timeout=60).stdout
-                found = re.search(r'<title>RESULT\|([^<]*)', dom)
-                if found:
-                    break
+            # On a Mac, Chrome runs from a copy of itself that another one starting or stopping can take away.
+            dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                  '--disable-features=MacAppCodeSignClone', '--virtual-time-budget=10000',
+                                  f'--window-size={width},900', '--dump-dom', pathlib.Path(d, 'test.html').as_uri()],
+                                 capture_output=True, encoding='utf-8', timeout=60).stdout
+        found = re.search(r'<title>RESULT\|([^<]*)', dom)
         self.assertTrue(found, 'page did not finish')
         results = found[1].split('|')
         self.assertFalse([x for x in results if not x.startswith('ok ')], results)
@@ -234,6 +233,18 @@ class PageTest(unittest.TestCase):
         self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); host.drop();
             type('https://x.com/a/status/1 https://example.com/b'); $('go').click(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
             ok($('notice').textContent, $('notice').textContent.startsWith('1 link skipped'));''')
+
+    def test_typing_does_not_repeat_a_notice_to_screen_readers(self):
+        self.run_page('''let said=0; new MutationObserver(()=>said++).observe($('notice'),{childList:true,characterData:true,subtree:true});
+            host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12}); await wait(); ok('said once: '+said, said===1);
+            for (const v of ['h','ht','htt','']) { type(v); await wait(5); } said=0;
+            const link='https://x.com/a/status/1'; for (let i=20;i<=link.length;i++) { type(link.slice(0,i)); await wait(5); }
+            type(link+' '); await wait(5); type(link+'  '); await wait(5); ok('quiet while the words stay the same: '+said, said<=2);''')
+
+    def test_a_note_about_links_goes_when_links_are_handed_back(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'downloading',percent:5});
+            type('hello'); ok('said', $('notice').textContent.startsWith('No video links')); host.drop(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
+            ok('links are back: '+$('links').value, $('links').value.includes('status/1')); ok('gone: '+$('notice').textContent, !$('notice').textContent.includes('No video links'));''')
 
     def test_switching_the_login_off_in_another_tab_shows_here(self):
         self.run_page('''await wait(); allowed=false; removed.forEach(f=>f()); await wait();

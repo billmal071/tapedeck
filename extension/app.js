@@ -22,7 +22,8 @@ let port = null;
 const notices = { setup: '', login: '', links: '' }; // what the page has to say, each until it is settled
 function note(changes) {
   Object.assign(notices, changes);
-  $('notice').textContent = Object.values(notices).filter(Boolean).join(' ');
+  const text = Object.values(notices).filter(Boolean).join(' ');
+  if ($('notice').textContent !== text) $('notice').textContent = text; // a screen reader reads it out each time it is set
 }
 let picked = null;
 let names = JSON.parse(sessionStorage.getItem('names') ?? '{}'); // post id -> chosen file name
@@ -281,6 +282,11 @@ function skippedNote(text) {
   return `${n} link${n > 1 ? 's' : ''} skipped. ${notAVideo(text) ? WRONG_KIND : 'Only posts from X, TikTok and Instagram work.'}`;
 }
 
+function linksNote() {
+  const text = $('links').value.trim();
+  if (!text || parseLinks(text).length) return skippedNote(text);
+  return notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.';
+}
 
 function backToQueue() {
   stopPlaying();
@@ -338,16 +344,14 @@ function connect() {
     const queued = new Set(parseLinks(typed).map((l) => l.id));
     const back = unfinished.filter((r) => !queued.has(r.id)).map((r) => r.url);
     if (back.length) $('links').value = [typed, ...back].filter(Boolean).join('\n');
+    notices.links = linksNote();
     render();
   });
   port.postMessage({ type: 'ping' });
 }
 
 $('links').addEventListener('input', () => {
-  const text = $('links').value.trim();
-  note({ links: text && !parseLinks(text).length
-    ? notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.'
-    : skippedNote(text) });
+  note({ links: linksNote() });
   keepDraft();
   updateButton();
 });
