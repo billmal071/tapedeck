@@ -179,8 +179,7 @@ def build_args(url, out_dir, login=None, best=False):
     wanted, extra = 'bv*+ba/b', []
     if from_youtube(url):
         wanted = 'bv*[format_id!*=-sr]+ba/b[format_id!*=-sr]'  # not the versions that AI made larger
-        extra = ['--remux-video', 'mp4',
-                 '--parse-metadata', 'title:%(description)s',  # people know a video there by its title
+        extra = ['--parse-metadata', 'title:%(description)s',  # people know a video there by its title
                  # For the file name: yt-dlp cuts it to size, then swaps these for look-alikes of 3 bytes. A dot in front would hide it.
                  '--parse-metadata', '%(channel,uploader|)s:%(channel)s',
                  '--replace-in-metadata', 'channel,title', r'[\s"*:<>?|/\\]+', ' ',
@@ -615,7 +614,7 @@ def send_video(name, token, out_dir, request):
     def refuse(error):
         send({'type': 'notice', 'token': token, 'error': error})
 
-    if not plain_name(name) or not name.endswith(('.mp4', '.m4a')):
+    if not plain_name(name) or not name.endswith(('.mp4', '.webm', '.m4a')):
         return refuse("This kind of file can't play here. Open the videos folder instead.")
     try:
         with os.fdopen(open_ours(os.path.join(out_dir, name), os.O_RDONLY), 'rb') as f:

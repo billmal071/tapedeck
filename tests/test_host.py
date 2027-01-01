@@ -297,7 +297,6 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(a[a.index('--use-extractors') + 1], 'youtube')  # not youtube:tab: a whole channel
             self.assertEqual(a[a.index('--parse-metadata') + 1], 'title:%(description)s')
             self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '-f'], ['bv*[format_id!*=-sr]+ba/b[format_id!*=-sr]'])  # not what AI made larger
-            self.assertEqual(a[a.index('--remux-video') + 1], 'mp4')  # a silent one can come as .webm, which Watch refuses
             self.assertEqual(a[-2:], ['--', self.YOUTUBE])
         self.assertEqual(usual[usual.index('-S') + 1], 'res:1080,vcodec:h264,acodec:aac')
         self.assertNotIn('-S', best)
@@ -306,14 +305,14 @@ class UnitTest(unittest.TestCase):
         self.assertNotEqual(*names)  # or yt-dlp would take one for the other
         for url in ('https://x.com/a/status/1', 'https://vm.tiktok.com/ZMabc', 'https://www.instagram.com/p/A'):
             self.assertEqual(build_args(url, '/tmp/o', best=True), build_args(url, '/tmp/o'))
-            for option in ('-S', '--remux-video', '--replace-in-metadata'):
+            for option in ('-S', '--replace-in-metadata'):
                 self.assertNotIn(option, build_args(url, '/tmp/o'))
 
     def test_the_two_qualities_of_a_video_are_kept_apart(self):
         made = []
         def attempt(url, out_dir, login, status, best=False):
             made.append(best)
-            path = os.path.join(out_dir, 'best.mp4' if best else 'usual.mp4')
+            path = os.path.join(out_dir, 'best.webm' if best else 'usual.mp4')
             open(path, 'w').close()
             return 0, [path], set(), []
         with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', attempt), mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')):
@@ -325,7 +324,7 @@ class UnitTest(unittest.TestCase):
             download({'id': '2', 'url': 'https://x.com/a/status/1'}, d, None, False)
             download({'id': '2', 'url': 'https://x.com/a/status/1'}, d, None, True)
             self.assertEqual(send.call_args[0][0]['state'], 'skipped')  # the other sites have one quality: the best
-        self.assertEqual(said, [('saved', 'usual.mp4'), ('saved', 'best.mp4'), ('skipped', 'best.mp4'), ('skipped', 'usual.mp4')])
+        self.assertEqual(said, [('saved', 'usual.mp4'), ('saved', 'best.webm'), ('skipped', 'best.webm'), ('skipped', 'usual.mp4')])
         self.assertEqual(made, [False, True, False])
 
     def test_youtubes_robot_check_gets_a_second_try(self):
@@ -357,13 +356,13 @@ class UnitTest(unittest.TestCase):
                              ('Video unavailable. YouTube is requiring a captcha challenge before playback', 'robot'),
                              ('Please sign in.' + hint, "wants a login for this video, so it can't be saved"),
                              ('Unable to download API page: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)', 'the site refused to show this post'),
+                             ('Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)', 'an hour'),
                              ('Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the '
                               'appropriate issue template. Confirm you are on the latest version using  yt-dlp -U', 'did not hand over'),
                              ('All player responses are invalid. Your IP is likely being blocked by Youtube', 'an hour'),
                              ('All player responses are invalid.', 'did not hand over'),
                              ('Unable to download API page: HTTP Error 503: Service Unavailable (caused by <HTTPError 503: Service Unavailable>)', 'did not hand over'),
                              ('Unable to download webpage: HTTP Error 500: Internal Server Error (caused by <HTTPError 500: Internal Server Error>)', 'did not hand over'),
-                             ('Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)', 'an hour'),
                              ("Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' "
                               '([Errno 8] nodename nor servname provided, or not known)', 'could not reach youtube'),
                              *(('Unable to download API page: ' + problem, 'could not reach youtube') for problem in (
@@ -1092,12 +1091,13 @@ class HostProcessTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertLess(len(self.until_quiet()), 10)
 
-    def test_saved_audio_plays_and_other_files_say_why_not(self):
+    def test_saved_audio_and_silent_video_play_and_other_files_say_why_not(self):
         out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
-        for name in ('space.m4a', 'odd.mkv'):
+        for name in ('space.m4a', 'silent.webm', 'odd.mkv'):
             with open(os.path.join(out, name), 'w') as f:
                 f.write('hello')
         self.assertEqual(self.read_back('space.m4a'), b'hello')
+        self.assertEqual(self.read_back('silent.webm'), b'hello')
         refused = self.read_back('odd.mkv')
         self.assertEqual(refused['token'], 7)
         self.assertNotIn('no longer', refused['error'])

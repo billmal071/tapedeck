@@ -18,6 +18,8 @@ export const disconnectNotice = (wasReady) =>
 
 export const fileName = (path) => path.split(/[\\/]/).pop();
 
+export const fileType = (path) => ({ webm: 'video/webm', m4a: 'audio/mp4' })[path.split('.').pop()] ?? 'video/mp4';
+
 export function describe({ state, percent = 0, part = 1, files = [], error, retrying }) {
   if (state === 'queued') return 'Waiting';
   if (state === 'downloading' && retrying) return "That didn't work. Trying again";

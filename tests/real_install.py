@@ -2,7 +2,7 @@
 
 Downloads 100 to 160 MB, so `unittest discover` leaves it out. Run: python3 -m unittest tests.real_install
 """
-import base64, functools, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
+import base64, filecmp, functools, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path[:0] = [ROOT, os.path.join(ROOT, 'helper')]
@@ -26,15 +26,6 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
     def log_message(self, *_):
         pass
-
-
-# One black second. The ffmpeg for Windows on ARM can copy VP9 but not make it.
-SILENT_VP9 = '''
-GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAG7EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEiTbuMU6uEHFO7a1OsggGl7A
-EAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRM
-YXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua9euAQAAAAAAAE7XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhDuaygDgkLCBELqBEJqBAlWwhFW5gQFV7oEA7AEAAAAAAAACAA
-ASVMNn1HNz0WPAi2PFiAAAAAAAAAABZ8icRaOHRU5DT0RFUkSHj0xhdmMgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnWl54EAo6CBAACAgkmDQgAA8AD2
-ADgkHBhKAAAwYAAAEL///UiMABxTu2uRu4+zgQC3iveBAfGCAXvwgQM='''
 
 
 class RealInstallTest(unittest.TestCase):
@@ -113,11 +104,9 @@ class RealInstallTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return site, f'http://127.0.0.1:{server.server_port}/'
 
-    def test_youtube_videos_without_sound_are_mp4_files_with_names_that_fit(self):
+    def test_youtube_videos_without_sound_stay_as_they_came_with_names_that_fit(self):
         site, address = self.serve()
-        ffmpeg = os.path.join(self.runtime, 'bin', 'ffmpeg')
-        with open(os.path.join(site, 'silent.webm'), 'wb') as f:
-            f.write(base64.b64decode(SILENT_VP9))
+        original = shutil.copy(os.path.join(ROOT, 'tests', 'silent.webm'), site)
         formats = [{'format_id': name, 'url': address + 'silent.webm', 'ext': 'webm', 'vcodec': 'vp9', 'acodec': 'none', 'height': height}
                    for name, height in (('248', 1080), ('248-sr', 2160))]
         python = os.path.join(self.runtime, 'python', 'python.exe' if WINDOWS else 'bin/python3')
@@ -137,13 +126,12 @@ class RealInstallTest(unittest.TestCase):
                                                ('a?' * 60, 'A', 'b:' * 90, 'a ' * 20 + ' - ' + 'b ' * 40)):
             with self.subTest(name):
                 said, (path,) = save(channel, uploader, title)
-                self.assertEqual(os.path.basename(path), name + ' [aqz-KE-bpKQ] best.mp4', said)
+                self.assertEqual(os.path.basename(path), name + ' [aqz-KE-bpKQ] best.webm', said)
                 self.assertLess(len(os.path.basename(path).encode()), 255)
                 card = json.loads(re.search('^TAPEDECKINFO (.+)$', said, re.M)[1])
                 self.assertEqual((card['uploader'], card['description']), (uploader, title))
                 self.assertIn('format(s): 248\n', said)
-                about = subprocess.run([ffmpeg, '-hide_banner', '-i', path], capture_output=True, encoding='utf-8', errors='replace').stderr
-                self.assertRegex(about, r'(?s)Input #0, mov,mp4.*Video: vp9')
+                self.assertTrue(filecmp.cmp(path, original, shallow=False))
         said, made = save('C', 'C', 'T', formats[1:])  # only what AI made larger
         self.assertIn('Requested format is not available', said)
         self.assertEqual(made, [])

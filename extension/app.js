@@ -1,5 +1,5 @@
 import { loginDomains, notAVideo, otherLinks, parseLinks, whose } from './links.js';
-import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, fileName, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
+import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, fileName, fileType, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.tapedeck';
 const SETUP = disconnectNotice(false);
@@ -109,7 +109,7 @@ function receive(piece) {
   playing.percent = Math.round((100 * playing.received) / (piece.size || 1));
   if (!piece.last) return renderTV();
   if (playing.url) URL.revokeObjectURL(playing.url);
-  playing.url = URL.createObjectURL(new Blob(playing.pieces, { type: 'video/mp4' }));
+  playing.url = URL.createObjectURL(new Blob(playing.pieces, { type: fileType(playing.files[playing.index]) }));
   playing.pieces = null;
   $('tv-video').src = playing.url;
   $('tv-video').hidden = false;
