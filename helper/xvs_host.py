@@ -109,7 +109,10 @@ def download(item, out_dir, use_cookies):
     if code == 0 and files:
         status('skipped' if already.issuperset(files) else 'saved', files=files)
     else:
-        status('failed', error=classify('\n'.join(log)))
+        error = classify('\n'.join(log))
+        if error == 'No video in this post' and not use_cookies:
+            error += '. If you can see one on X, switch on "Use my Chrome login".'
+        status('failed', error=error)
 
 
 def shutdown(*_):

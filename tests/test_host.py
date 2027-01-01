@@ -111,7 +111,8 @@ class HostProcessTest(unittest.TestCase):
                 done[m['id']] = m
         self.assertEqual([done[str(i)]['state'] for i in range(4)], ['saved', 'failed', 'skipped', 'failed'])
         self.assertTrue(done['0']['files'][0].endswith('a - 1.mp4'))
-        self.assertEqual(done['1']['error'], 'No video in this post')
+        self.assertTrue(done['1']['error'].startswith('No video in this post'))
+        self.assertIn('Use my Chrome login', done['1']['error'])  # X hides some videos from logged-out visitors
         self.assertNotIn('evil.com', open(self.log).read())
 
     def test_resumed_download_counts_as_saved(self):
@@ -125,6 +126,11 @@ class HostProcessTest(unittest.TestCase):
         while not seen or seen[-1]['state'] in ('queued', 'downloading'):
             seen.append(read_message(self.p.stdout))
         return seen
+
+    def test_no_login_hint_when_already_using_the_login(self):
+        write_message(self.p.stdin, {'type': 'download', 'useCookies': True,
+                                     'items': [{'id': '0', 'url': 'https://x.com/a/status/2'}]})
+        self.assertEqual(self.finish()[-1]['error'], 'No video in this post')
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')
