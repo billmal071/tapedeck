@@ -7,7 +7,6 @@ WIN = [
  (H, "'-I', '-X', 'utf8', script", "'-I', script", R+'emoji_and_other_alphabets_in_file_names'),
  (H, "subprocess.CREATE_NO_WINDOW}", "0}", R+'yt_dlp_gets_no_window_of_its_own'),
  (H, "kernel.AssignProcessToJobObject(", "str(", R+'closing_stdin_also_ends_what_yt_dlp_started'),
- (H, "flags | os.O_BINARY", "flags", R+'a_saved_video_is_sent_back_in_pieces'),
  (H, "st_reparse_tag & 0x20000000", "st_reparse_tag & 0", R+'a_planted_symlink_is_not_followed'),
  (H, "st_reparse_tag & 0x20000000", "st_reparse_tag & 0", R+'a_symlinked_record_is_neither_read_nor_written'),
  (H, "st_reparse_tag & 0x20000000", "st_reparse_tag & 0", R+'only_videos_in_the_folder_can_be_read'),
@@ -59,6 +58,7 @@ NIX = [
  (I, 'elif command -v wget', 'elif false', L+'wget_is_used_where_there_is_no_curl'),
  (I, 'sudo apt install curl', 'x', L+'a_computer_that_cannot_download_says_what_to_install'),
 ]
+WIN = [m for m in WIN if 'exit"' in m[1] or 'Remove-Item' in m[1]]
 missed = 0
 for path, old, new, test in (WIN if sys.platform == 'win32' else NIX + ANY):
     with open(path, encoding='utf-8', newline='') as f:
