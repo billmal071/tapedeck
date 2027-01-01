@@ -357,12 +357,23 @@ class UnitTest(unittest.TestCase):
                              ('Video unavailable. YouTube is requiring a captcha challenge before playback', 'robot'),
                              ('Please sign in.' + hint, "wants a login for this video, so it can't be saved"),
                              ('Unable to download API page: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)', 'the site refused to show this post'),
+                             ('Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the '
+                              'appropriate issue template. Confirm you are on the latest version using  yt-dlp -U', 'did not hand over'),
+                             ('All player responses are invalid. Your IP is likely being blocked by Youtube', 'an hour'),
+                             ('All player responses are invalid.', 'did not hand over'),
+                             ('Unable to download API page: HTTP Error 503: Service Unavailable (caused by <HTTPError 503: Service Unavailable>)', 'did not hand over'),
+                             ('Unable to download webpage: HTTP Error 500: Internal Server Error (caused by <HTTPError 500: Internal Server Error>)', 'did not hand over'),
                              ('Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)', 'an hour'),
                              ("Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' "
                               '([Errno 8] nodename nor servname provided, or not known)', 'could not reach youtube'),
                              *(('Unable to download API page: ' + problem, 'could not reach youtube') for problem in (
                                  '[Errno 8] nodename nor servname provided, or not known', '[Errno -3] Temporary failure in name resolution', '[Errno 11001] getaddrinfo failed',
-                                 "Failed to resolve 'www.youtube.com' ([Errno -2] Name or service not known)", '[Errno 51] Network is unreachable', 'Read timed out. (read timeout=20.0)'))):
+                                 "Failed to resolve 'www.youtube.com' ([Errno -2] Name or service not known)", '[Errno 51] Network is unreachable', 'Read timed out. (read timeout=20.0)',
+                                 '[Errno 61] Connection refused', "('Connection aborted.', ConnectionResetError(54, 'Connection reset by peer'))", '[Errno 65] No route to host',
+                                 "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
+                                 'Failed to perform, curl: (6) Could not resolve host: www.youtube.com',
+                                 '[WinError 10061] No connection could be made because the target machine actively refused it',
+                                 '[WinError 10054] An existing connection was forcibly closed by the remote host'))):
             for login in (None, True, False):
                 with self.subTest(said, login=login):
                     got = why('[youtube] aqz-KE-bpKQ: ' + said, login)

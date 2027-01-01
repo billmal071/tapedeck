@@ -280,11 +280,12 @@ def trim(info):
 
 def youtube_reason(said):
     low = said.lower()
-    for sign, reason in (('servname|getaddrinfo|name resolution|failed to resolve|unreachable|timed out', 'Could not reach YouTube. Check your internet connection.'),
+    for sign, reason in (('servname|getaddrinfo|name resolution|failed to resolve|could not resolve|unreachable|no route|timed out|connection (refused|reset)|'
+                          'actively refused|forcibly closed|remote end closed', 'Could not reach YouTube. Check your internet connection.'),
                          ('http error 403', REFUSED),
-                         ('http error 429|rate-limited', 'YouTube has had too many requests from your connection. Try again in an hour.'),
+                         ('http error 429|rate-limited|likely being blocked', 'YouTube has had too many requests from your connection. Try again in an hour.'),
                          ('not a bot|captcha', 'YouTube wants to check that you are not a robot. Try again later, or on another connection.'),
-                         ('requested format|no video formats|on this app', 'YouTube did not hand over this video. Try again later, or run the Tape Deck installer again.'),
+                         (r'requested format|no video formats|on this app|player response|http error 5\d\d', 'YouTube did not hand over this video. Try again later, or run the Tape Deck installer again.'),
                          ('confirm your age', "Age-restricted YouTube videos can't be saved, because they need a YouTube login and Tape Deck does not use yours."),
                          ('private|members|join this channel', "This YouTube video is private or only for members, so it can't be saved."),
                          ('sign in|--cookies', "YouTube wants a login for this video, so it can't be saved."),
