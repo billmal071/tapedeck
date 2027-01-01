@@ -48,3 +48,12 @@ Other people should be able to use this, so the installer no longer needs Homebr
 - Running it again updates yt-dlp. A failed download leaves an earlier install working.
 - TikTok short links are followed to the full link first, so two links to one video are one post.
 - Still to come: a download page, so nobody has to clone the repository, and the Chrome Web Store. YouTube will also need a JavaScript runtime for yt-dlp.
+
+## Added 2027-01-01: Windows and Linux
+The same extension and helper now run on Windows 10 and 11 and on Linux.
+- The helper stays one file. How yt-dlp is found and stopped, how files are locked and opened, and where downloads go are the only parts that differ.
+- On Windows the helper joins a job that ends everything in it, so yt-dlp and ffmpeg stop when the tab closes, even if the helper crashes.
+- Videos go to the person's real Downloads folder, which may have been moved (Windows, often into OneDrive) or have a name in their own language (Linux).
+- Names reserved by Windows, and dots or spaces at the ends of a name, are changed on every system. `< > " | ? *` are dropped on Windows only, because people do use them on a Mac.
+- `install.ps1` follows `install.sh`, for the PowerShell that comes with Windows, without administrator rights.
+- GitHub tests every pull request on real Linux and Windows machines, including one real install that Chrome itself starts. The sites are not contacted: they turn data centres away.
