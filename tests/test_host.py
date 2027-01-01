@@ -31,6 +31,8 @@ if url.endswith('/5'):
     print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); finished(out + '/r.mp4'); sys.exit()
 if url.endswith('/9'):
     finished(out + '/q - 1.mp4'); sys.exit('ERROR: No suitable extractor found for URL https://e.com')
+if url.endswith('/10'):
+    finished(out + '/q - 2.mp4'); sys.exit('ERROR: HTTP Error 404: Not Found\\nERROR: No suitable extractor found for URL https://e.com')
 if url.endswith('/6'):
     finished(out + '/half.mp4'); sys.exit('ERROR: merge failed')
 if url.endswith('/7'):
@@ -147,6 +149,12 @@ class HostProcessTest(unittest.TestCase):
     def test_saved_video_with_an_unfollowed_card_link_counts_as_saved(self):
         self.send('https://x.com/a/status/9')
         self.assertEqual(self.finish()[-1]['state'], 'saved')
+
+    def test_a_failed_video_is_not_hidden_by_a_later_card_error(self):
+        self.send('https://x.com/a/status/10')
+        last = self.finish()[-1]
+        self.assertEqual(last['state'], 'failed')
+        self.assertIn('HTTP Error 404', last['error'])
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')

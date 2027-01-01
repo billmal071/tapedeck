@@ -10,6 +10,14 @@ test('a status updates only its own row and keeps the url', () => {
   assert.equal(next.get('2').state, 'queued');
   assert.equal(applyStatus(rows(), { id: '9', state: 'saved' }).size, 2);
 });
+test('the card keeps the first video\'s details', () => {
+  let r = applyStatus(rows(), { id: '1', state: 'downloading', info: { thumbnail: 'first' } });
+  r = applyStatus(r, { id: '1', state: 'downloading', info: { thumbnail: 'second' } });
+  assert.equal(r.get('1').info.thumbnail, 'first');
+});
+test('the helper-stopped notice names buttons that exist', () => {
+  assert.doesNotMatch(disconnectNotice(true), /Download all/);
+});
 test('busy until every row has finished', () => {
   let r = rows();
   assert.equal(isBusy(r), true);

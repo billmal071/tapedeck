@@ -118,10 +118,14 @@ def download(item, out_dir, use_cookies):
     with proc_lock:
         running.discard(proc)
     # A quoted video can be saved while the post's own link card, which we do not follow, errors.
-    if files and (code == 0 or classify('\n'.join(log)) == 'No video in this post'):
+    # Any other error means a video is missing, even if a card error came after it.
+    real = [x for x in log if x.startswith('ERROR:') and classify(x) != 'No video in this post']
+    if files and (code == 0 or (not real and classify('\n'.join(log)) == 'No video in this post')):
         status('skipped' if already.issuperset(files) else 'saved', files=files)
     else:
-        error = classify('\n'.join(log))
+        # Drop the card errors so the message describes what actually went wrong.
+        relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log
+        error = classify('\n'.join(relevant))
         if error == 'No video in this post' and not use_cookies:
             error += '. If you can see one on X, switch on "Use my Chrome login".'
         status('failed', error=error)

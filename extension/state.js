@@ -1,6 +1,8 @@
 export function applyStatus(rows, { id, type, ...change }) {
   const next = new Map(rows);
-  if (next.has(id)) next.set(id, { ...next.get(id), ...change });
+  const row = next.get(id);
+  // A post with several videos reports each one; the card keeps the first.
+  if (row) next.set(id, { ...row, ...change, ...(row.info && { info: row.info }) });
   return next;
 }
 
@@ -8,7 +10,7 @@ export const isBusy = (rows) => [...rows.values()].some((r) => r.state === 'queu
 
 export const disconnectNotice = (wasReady) =>
   wasReady
-    ? 'The helper stopped. Press Download all to try again.'
+    ? 'The helper stopped. Press Try again on a video.'
     : 'The helper is not set up. Run helper/install.sh, then reload this page.';
 
 export function describe({ state, percent = 0, part = 1, files = [], error }) {

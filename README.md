@@ -8,7 +8,7 @@ Paste X (Twitter) post links into a Chrome extension and save the videos to watc
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
 ## Use
-Click the X Video Saver icon, paste links one per line, press **Download all**. Videos go to `Downloads/X Videos`. Keep the tab open until they finish.
+Click the X Video Saver icon, paste links one per line, press **Download**. Videos go to `Downloads/X Videos`. Keep the tab open until they finish.
 
 **Use my Chrome login** is for private or age-restricted posts. It lets `yt-dlp` read your Chrome cookies on this computer; macOS may ask you to allow it.
 
