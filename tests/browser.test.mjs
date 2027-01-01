@@ -53,7 +53,9 @@ before(async () => {
   profile = mkdtempSync(join(tmpdir(), 'xvs-chrome-'));
   chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 200 && !existsSync(portFile); i++) await wait(50);
+  // The first start on one of GitHub's computers can take more than ten seconds.
+  for (let i = 0; i < 900 && chrome.exitCode === null && !existsSync(portFile); i++) await wait(50);
+  assert.ok(existsSync(portFile), chrome.exitCode === null ? 'Chrome did not start in 45 seconds' : `Chrome stopped with ${chrome.exitCode}`);
   await wait(100);
   const port = readFileSync(portFile, 'utf8').split('\n')[0];
   const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
