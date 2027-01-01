@@ -30,7 +30,7 @@ case "$(uname)" in
 esac
 mkdir -p "$dir"
 
-python3 - "$here" "$dir/dev.godofshinobi.xvs.json" "$app/run.sh" <<'PY'
+python3 -I - "$here" "$dir/dev.godofshinobi.xvs.json" "$app/run.sh" <<'PY'
 import base64, hashlib, json, sys
 here, target, run = sys.argv[1:]
 with open(here + '/../extension/manifest.json') as f:

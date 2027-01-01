@@ -1,0 +1,75 @@
+"""Runs the real page in headless Chrome with a stand-in for the extension APIs."""
+import os, re, shutil, subprocess, tempfile, unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+                           shutil.which('google-chrome') or '') if os.path.exists(c)), None)
+
+STUB = '''<script>
+window.sent=[];window.notes=[];window.host={};
+window.chrome={storage:{local:{get:(k,cb)=>setTimeout(()=>cb({})),set(){}}},notifications:{create:o=>notes.push(o.message)},
+runtime:{connectNative:()=>({onMessage:{addListener:f=>host.message=f},onDisconnect:{addListener:f=>host.drop=f},postMessage:m=>sent.push(m)})}};
+</script>'''
+
+STEPS = r'''<script>setTimeout(()=>{const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
+const type=v=>{$('links').value=v;$('links').dispatchEvent(new Event('input'))};
+const st=(id,o)=>host.message({type:'status',id,...o});
+try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
+document.title='RESULT|'+r.join('|')},300);</script>'''
+
+
+@unittest.skipUnless(CHROME, 'needs Google Chrome')
+class PageTest(unittest.TestCase):
+    def run_page(self, script, width=1280):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(os.path.join(ROOT, 'extension'), d, dirs_exist_ok=True)
+            with open(os.path.join(d, 'app.html')) as f:
+                page = f.read()
+            page = page.replace('<script type="module"', STUB + '<script type="module"')
+            page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
+            with open(os.path.join(d, 'test.html'), 'w') as f:
+                f.write(page)
+            dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                                  '--virtual-time-budget=3000', f'--window-size={width},900', '--dump-dom',
+                                  f'file://{d}/test.html'], capture_output=True, text=True, timeout=60).stdout
+        found = re.search(r'<title>RESULT\|([^<]*)', dom)
+        self.assertTrue(found, 'page did not finish')
+        results = found[1].split('|')
+        self.assertFalse([x for x in results if not x.startswith('ok ')], results)
+
+    def test_links_come_back_when_the_helper_dies(self):
+        self.run_page('''
+            type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:2}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.drop();
+            ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
+            ok('download is enabled', !$('go').disabled);''')
+
+    def test_missing_helper_notice_survives_typing(self):
+        self.run_page('''host.drop(); type('https://x.com/a/status/1');
+            ok('notice stays', $('notice').textContent.includes('install.sh'));''')
+
+    def test_an_old_helper_is_pointed_out(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true});
+            ok('says out of date', $('notice').textContent.includes('out of date'));''')
+
+    def test_clearing_during_a_batch_keeps_the_count_right(self):
+        self.run_page('''
+            type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
+            st('1',{state:'saved',files:['/d/a.mp4']}); $('clear').click(); st('2',{state:'failed',error:'x'});
+            ok('counts both', notes.join()==='1 video saved, 1 failed');''')
+
+    def test_a_helper_notice_is_shown(self):
+        self.run_page('''host.message({type:'notice',error:'Could not open the videos folder'});
+            ok('shown', $('notice').textContent==='Could not open the videos folder');''')
+
+    def test_fits_a_narrow_window(self):
+        # headless Chrome will not go below 500px, so narrow the document itself
+        self.run_page('''document.documentElement.style.width='320px';
+            type('https://x.com/a/status/1'); $('go').click();
+            const wide=[...document.querySelectorAll('body *:not(.sr):not(.rows)')].filter(e=>e.getBoundingClientRect().right>321);
+            ok('nothing sticks out: '+wide.map(e=>e.tagName+'.'+e.className+'#'+e.id+' '+(e.parentElement.className||e.parentElement.tagName)+' '+Math.round(e.getBoundingClientRect().right)).slice(0,4), !wide.length);''')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -75,7 +75,7 @@ test('on-screen text reads like a VCR', () => {
   assert.deepEqual(osd({ state: 'saved' }), ['\u25b6 PLAY', 'saved']);
   assert.deepEqual(osd({ state: 'skipped' }), ['\u25b6 PLAY', 'already taped']);
   assert.deepEqual(osd({ state: 'queued' }), ['\u23f8 STANDBY', 'waiting']);
-  assert.deepEqual(osd({ state: 'failed' }), ['\u23cf EJECT', 'no video']);
+  assert.deepEqual(osd({ state: 'failed' }), ['\u23cf EJECT', 'failed']);
 });
 const shelf = (...s) => new Map(s.map((state, i) => [String(i), { id: String(i), state }]));
 test('the notification says how the batch went', () => {

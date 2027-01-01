@@ -1,4 +1,4 @@
-import io, json, os, signal, subprocess, sys, tempfile, time, unittest
+import io, json, os, re, signal, struct, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
@@ -42,6 +42,13 @@ if url.endswith('/12'):
     sys.exit('ERROR: [twitter] 12: Read timed out.')
 if url.endswith('/13'):
     print(sys.argv[[i for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('before_dl:')][0] + 1].split(':', 1)[1].split(' ')[0] + ' [1]', flush=True); finished(out + '/z.mp4'); sys.exit()
+if url.endswith('/15'):
+    assert sys.argv[sys.argv.index('--match-filters') + 1] == '!is_live'
+    print('[download] Title does not pass filter (!is_live), skipping ..'); sys.exit()
+if url.endswith('/14'):
+    log = os.environ['FAKE_LOG'] + '.times'
+    open(log, 'a').write('start\\n'); time.sleep(0.6); open(log, 'a').write('end\\n')
+    finished(out + '/s.mp4'); sys.exit()
 if url.endswith('/6'):
     finished(out + '/half.mp4'); sys.exit('ERROR: merge failed')
 if url.endswith('/7'):
@@ -198,6 +205,39 @@ class HostProcessTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertEqual(open(self.log + '.opened').read().strip(), os.path.join(self.tmp.name, 'out'))
+
+    def test_a_live_broadcast_is_refused_with_a_reason(self):
+        self.send('https://x.com/a/status/15')
+        self.assertIn('Live', self.finish()[-1]['error'])
+
+    def test_the_helper_says_which_version_it_is(self):
+        write_message(self.p.stdin, {'type': 'ping'})
+        with open(os.path.join(ROOT, 'extension', 'state.js')) as f:
+            wanted = int(re.search(r'HELPER_VERSION = (\d+)', f.read())[1])
+        self.assertEqual(read_message(self.p.stdout)['version'], wanted)
+
+    def test_a_folder_that_cannot_open_does_not_stop_the_helper(self):
+        open(os.path.join(self.tmp.name, 'out'), 'w').close()  # a file where the folder should be
+        write_message(self.p.stdin, {'type': 'open'})
+        self.assertEqual(read_message(self.p.stdout)['type'], 'notice')
+        write_message(self.p.stdin, {'type': 'ping'})
+        self.assertEqual(read_message(self.p.stdout)['type'], 'ready')
+
+    def test_nonsense_messages_are_ignored(self):
+        for junk in ([1], {'type': 'download', 'items': None}, {'type': 'download', 'items': [None]}):
+            write_message(self.p.stdin, junk)
+        bad = b'{not json'
+        self.p.stdin.write(struct.pack('=I', len(bad)) + bad); self.p.stdin.flush()
+        write_message(self.p.stdin, {'type': 'ping'})
+        self.assertEqual(read_message(self.p.stdout)['type'], 'ready')
+
+    def test_the_same_post_is_never_downloaded_twice_at_once(self):
+        self.send('https://x.com/a/status/14', 'https://x.com/a/status/14')
+        done = 0
+        while done < 2:
+            done += read_message(self.p.stdout)['state'] == 'saved'
+        with open(self.log + '.times') as f:
+            self.assertEqual(f.read().split(), ['start', 'end', 'start', 'end'])
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')

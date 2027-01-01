@@ -57,7 +57,7 @@ export function osd(row) {
     downloading: ['● REC', `${Math.round(row.percent ?? 0)}%`],
     saved: ['▶ PLAY', 'saved'],
     skipped: ['▶ PLAY', 'already taped'],
-    failed: ['⏏ EJECT', 'no video'],
+    failed: ['⏏ EJECT', 'failed'],
   }[row.state];
 }
 
@@ -76,3 +76,7 @@ export const tabTitle = (rows) =>
 
 export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
+
+// Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
+export const HELPER_VERSION = 2;
+export const OUTDATED = 'The helper is out of date. Run helper/install.sh, then reload this page.';

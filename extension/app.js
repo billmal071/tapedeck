@@ -1,11 +1,11 @@
 import { otherLinks, parseLinks } from './links.js';
-import { applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
+import { HELPER_VERSION, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
 const $ = (id) => document.getElementById(id);
 const cards = new Map();
-const batch = new Set(); // ids asked for since the queue was last empty
+const batch = new Map(); // id -> row, for everything asked for since the queue was last empty
 let rows = new Map();
 let port = null;
 let setupProblem = '';
@@ -34,7 +34,6 @@ function renderTV() {
   $('count').textContent = `${String(done).padStart(2, '0')}:${String(all.length).padStart(2, '0')}`;
 }
 
-// Snow on the screen while there is no picture.
 function snow() {
   const context = $('static').getContext('2d');
   const frame = context.createImageData(160, 90);
@@ -112,7 +111,7 @@ function render() {
 
 function finishBatch() {
   if (!batch.size || isBusy(rows)) return;
-  const finished = new Map([...rows].filter(([id]) => batch.has(id)));
+  const finished = new Map(batch);
   batch.clear();
   chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon128.png', title: 'X Video Saver', message: batchNews(finished) });
 }
@@ -127,7 +126,7 @@ function updateButton() {
 function start(items) {
   for (const { id, url } of items) {
     rows.set(id, { id, url, state: 'queued' });
-    batch.add(id);
+    batch.set(id, rows.get(id));
   }
   render();
   if (!port) connect();
@@ -152,23 +151,31 @@ function connect() {
   port.onMessage.addListener((msg) => {
     if (msg.type === 'ready') {
       ready = true;
-      setupProblem = msg.ytdlp && msg.ffmpeg ? '' : SETUP;
+      setupProblem = msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : SETUP;
       $('notice').textContent = setupProblem;
       return;
     }
+    if (msg.type === 'notice') {
+      $('notice').textContent = msg.error;
+      return;
+    }
     rows = applyStatus(rows, msg);
+    if (batch.has(msg.id) && rows.has(msg.id)) batch.set(msg.id, rows.get(msg.id));
     if (msg.state === 'failed' && rows.has(msg.id)) $('announce').textContent = `${nameOf(rows.get(msg.id))}: ${msg.error}`;
     render();
   });
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     port = null;
+    if (!ready) setupProblem = SETUP;
     $('notice').textContent = disconnectNotice(ready);
-    for (const r of rows.values()) {
-      if (r.state === 'queued' || r.state === 'downloading') {
-        rows = applyStatus(rows, { id: r.id, state: 'failed', error: 'The helper stopped' });
-      }
+    const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading');
+    for (const r of unfinished) {
+      rows = applyStatus(rows, { id: r.id, state: 'failed', error: 'The helper stopped' });
+      batch.set(r.id, rows.get(r.id));
     }
+    // Hand the links back so nothing has to be copied again.
+    if (unfinished.length && !$('links').value) $('links').value = unfinished.map((r) => r.url).join('\n');
     render();
   });
   port.postMessage({ type: 'ping' });

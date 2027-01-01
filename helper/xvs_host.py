@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native Messaging host for X Video Saver: runs yt-dlp for the extension."""
-import json, os, re, shutil, signal, struct, subprocess, sys, threading, time
+import fcntl, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
@@ -9,6 +9,7 @@ TEMPLATE = '%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s'
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
+VERSION = 2  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -26,6 +27,7 @@ def build_args(url, out_dir, use_cookies):
             '--print', 'before_dl:XVSINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
             '--print', 'after_move:XVSFILE %(filepath)s',
             '--use-extractors', 'twitter,twitter:(?!shortener).*',  # never follow a post's links off X
+            '--match-filters', '!is_live',  # a live broadcast would record without end
             '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', TEMPLATE]
     if use_cookies:
         args += ['--cookies-from-browser', 'chrome']
@@ -123,6 +125,13 @@ def download(item, out_dir, use_cookies):
 
     if not valid_url(item.get('url')):
         return status('failed', error='Not an X post link')
+    # Two tabs fetching one post would share a .part file, so they take turns.
+    lock = os.path.join(tempfile.gettempdir(), 'xvs-%s.lock' % item['url'].rsplit('/', 1)[1])
+    try:
+        turn = open(lock, 'w')
+        fcntl.flock(turn, fcntl.LOCK_EX)
+    except OSError:
+        turn = None
     try:
         result = attempt(item['url'], out_dir, use_cookies, status)
         if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
@@ -138,6 +147,9 @@ def download(item, out_dir, use_cookies):
         status('failed', error='yt-dlp not found. Run helper/install.sh.')
     except Exception as e:  # a row must never be left spinning
         status('failed', error=f'Unexpected problem: {type(e).__name__}')
+    finally:
+        if turn:
+            turn.close()
 
 
 def report(code, files, already, log, use_cookies, status):
@@ -150,6 +162,9 @@ def report(code, files, already, log, use_cookies, status):
         # Drop the card errors so the message describes what actually went wrong.
         relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log
         error = classify('\n'.join(relevant))
+        if any('does not pass filter (!is_live)' in x for x in log):
+            error = "Live broadcasts can't be saved. Try again after it ends."
+
         if error == 'No video in this post' and not use_cookies:
             error += '. If you can see one on X, switch on "Use my Chrome login".'
         status('failed', error=error)
@@ -167,21 +182,39 @@ def shutdown(*_):
     os._exit(0)
 
 
+def open_folder(out_dir):
+    # Always our own folder, never a path from the page.
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', out_dir],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        send({'type': 'notice', 'error': 'Could not open the videos folder'})
+
+
+def handle(msg, pool, out_dir):
+    if msg.get('type') == 'ping':
+        send({'type': 'ready', 'version': VERSION, 'ytdlp': shutil.which('yt-dlp'), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+    elif msg.get('type') == 'open':
+        open_folder(out_dir)
+    elif msg.get('type') == 'download':
+        for item in [i for i in msg.get('items') or [] if isinstance(i, dict)]:
+            send({'type': 'status', 'id': item.get('id'), 'state': 'queued'})
+            pool.submit(download, item, out_dir, bool(msg.get('useCookies')))
+
+
 def main():
     signal.signal(signal.SIGTERM, shutdown)
     out_dir = os.environ.get('XVS_DIR') or os.path.expanduser('~/Downloads/X Videos')
     pool = ThreadPoolExecutor(2)
-    while (msg := read_message(sys.stdin.buffer)) is not None:
-        if msg.get('type') == 'ping':
-            send({'type': 'ready', 'ytdlp': shutil.which('yt-dlp'), 'ffmpeg': bool(shutil.which('ffmpeg'))})
-        elif msg.get('type') == 'open':
-            os.makedirs(out_dir, exist_ok=True)  # always our own folder, never a path from the page
-            subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', out_dir],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif msg.get('type') == 'download':
-            for item in msg.get('items', []):
-                send({'type': 'status', 'id': item.get('id'), 'state': 'queued'})
-                pool.submit(download, item, out_dir, bool(msg.get('useCookies')))
+    while True:
+        try:
+            msg = read_message(sys.stdin.buffer)
+            if msg is None:
+                break
+            handle(msg, pool, out_dir)
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            pass  # a message we cannot understand is not worth stopping for
     shutdown()
 
 
