@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native Messaging host for X Video Saver: runs yt-dlp for the extension."""
-import base64, fcntl, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time
+import base64, fcntl, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
@@ -14,7 +14,7 @@ CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
-VERSION = 5  # must match HELPER_VERSION in extension/state.js
+VERSION = 6  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -147,24 +147,30 @@ def download(item, out_dir, use_cookies):
     except OSError:
         turn = None
     try:
-        # yt-dlp only knows its own file names, so a renamed video needs looking up.
-        files, details = recall(out_dir, post)
-        if files:
-            files = rename(files, name)
-            remember(out_dir, post, files, details)
-            return status('skipped', files=files, info=details)
-        result = attempt(item['url'], out_dir, use_cookies, status)
-        if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
-            status('downloading', retrying=True, percent=0)
-            time.sleep(RETRY_SECONDS)
-            saved_before = set(result[1])
+        known = recall(out_dir, post)
+        if known['whole']:
+            files = rename([path for path, _ in known['kept']], name)
+            remember(out_dir, post, files, [own for _, own in known['kept']], name or known['name'], known['info'])
+            return status('skipped', files=files, info=known['info'])
+        name = name or known['name']
+        # Some of the post is missing. Give the rest the names yt-dlp expects, so it fetches only what is not here.
+        moved = [(own, path) for path, own in known['kept'] if try_move(path, own)]
+        try:
             result = attempt(item['url'], out_dir, use_cookies, status)
-            if result:
-                result = (result[0], result[1], result[2] - saved_before, result[3])
-        if result:
-            files = report(*result, use_cookies, status, name)
-            if files and not any(LIVE in x for x in result[3]):  # a live part may be savable later
-                remember(out_dir, post, files, info)
+            if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
+                status('downloading', retrying=True, percent=0)
+                time.sleep(RETRY_SECONDS)
+                saved_before = set(result[1])
+                result = attempt(item['url'], out_dir, use_cookies, status)
+                if result:
+                    result = (result[0], result[1], result[2] - saved_before, result[3])
+            files = report(*result, use_cookies, status, name) if result else None
+            if files:
+                live = any(LIVE in x for x in result[3])  # that part may be savable later
+                remember(out_dir, post, files, result[1], name, info, whole=not live)
+        finally:
+            for own, path in moved:
+                try_move(own, path)  # still there only if the download failed
     except OSError:
         status('failed', error='yt-dlp not found. Run helper/install.sh.')
     except Exception as e:  # a row must never be left spinning
@@ -207,41 +213,59 @@ def shutdown(*_):
     os._exit(0)
 
 
-def remember(out_dir, post, files, info):
-    line = json.dumps({'id': post, 'files': [os.path.basename(f) for f in files], 'info': info}) + '\n'
+def remember(out_dir, post, files, own, name, info, whole=True):
+    """Add a line saying what a post was saved as, and the names yt-dlp gave the same files."""
+    line = json.dumps({'id': post, 'files': [os.path.basename(f) for f in files], 'own': [os.path.basename(f) for f in own],
+                       'name': name, 'whole': whole, 'info': info})
     try:
         fd = os.open(os.path.join(out_dir, RECORD), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(fd, 'ab') as f:
-            f.write(line.encode())
+            f.write(f'\n{line}\n'.encode())  # starts on a new line in case the last write was cut off
     except OSError:
         pass  # the video is saved; it would only be fetched again next time
 
 
 def recall(out_dir, post):
-    """Files an earlier download of this post left here, if all are still there, and its details."""
-    found = [], {}
+    """What an earlier download of this post left here: (path, yt-dlp's path) pairs, and whether that is all of it."""
+    def plain(names):
+        return isinstance(names, list) and names and all(n == os.path.basename(n) and n not in ('', '.', '..') for n in names)
+
+    def same(n):  # how a Mac compares file names
+        return unicodedata.normalize('NFC', n).casefold()
+
+    entry, owner = None, {}
     try:
         fd = os.open(os.path.join(out_dir, RECORD), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, encoding='utf-8', errors='replace') as f:
             for line in f:
                 try:
-                    entry = json.loads(line)
-                    names = entry['files']
-                    if entry['id'] == post and names and all(n == os.path.basename(n) and n not in ('', '.', '..') for n in names):
-                        info = {k: v for k, v in trim(entry['info']).items() if isinstance(v, str)}
-                        found = [os.path.join(out_dir, n) for n in names], info
+                    e = json.loads(line)
+                    files = e['files']
+                    own = e.get('own', files)
+                    if not plain(files) or not plain(own) or len(own) != len(files):
+                        continue
+                    info = {k: v for k, v in trim(e['info']).items() if isinstance(v, str)}
+                    for n in files:
+                        owner[same(n)] = e['id']
+                    if e['id'] == post:
+                        entry = {'files': files, 'own': own, 'info': info, 'name': safe_name(e.get('name')), 'whole': e.get('whole', True) is True}
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                     pass  # a damaged line
     except OSError:
         pass
-    return found if all(os.path.isfile(f) for f in found[0]) else ([], {})
+    if not entry:
+        return {'kept': [], 'whole': False, 'name': '', 'info': {}}
+    # A name can since have gone to another post's video.
+    kept = [(os.path.join(out_dir, n), os.path.join(out_dir, o)) for n, o in zip(entry['files'], entry['own'])
+            if owner[same(n)] == post and os.path.isfile(os.path.join(out_dir, n))]
+    return {'kept': kept, 'whole': entry['whole'] and len(kept) == len(entry['files']), 'name': entry['name'], 'info': entry['info']}
 
 
 def safe_name(name):
     if not isinstance(name, str):
         return ''
     name = re.sub(r'[\x00-\x1f\x7f/\\:]+', ' ', name).strip().lstrip('. ')
-    return name.encode(errors='ignore')[:180].decode(errors='ignore').strip()
+    return name.encode(errors='ignore').decode().strip()
 
 
 def move(path, target):
@@ -249,9 +273,10 @@ def move(path, target):
     try:
         os.link(path, target)
     except FileExistsError:
-        if not os.path.samefile(path, target):
+        # The same file means only upper and lower case differ. A symlink to it is not the same file.
+        if not os.path.samestat(os.lstat(path), os.lstat(target)):
             raise
-        os.rename(path, target)  # only upper and lower case differ
+        os.rename(path, target)
         return
     except OSError:  # this drive has no hard links: claim the name, then replace our own claim
         os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -264,12 +289,23 @@ def move(path, target):
     os.remove(path)
 
 
+def try_move(path, target):
+    try:
+        if path == target:
+            return False
+        move(path, target)
+        return True
+    except OSError:
+        return False
+
+
 def rename(files, name):
     """Give saved videos the chosen name without ever replacing another file."""
     result = []
     for number, path in enumerate(files, 1):
         folder, ext = os.path.dirname(path), os.path.splitext(path)[1]
         stem = name[:-len(ext)].rstrip() if ext and name.lower().endswith(ext.lower()) else name
+        stem = stem.encode()[:180].decode(errors='ignore').strip()  # leaves room for a number within the 255-byte limit
         if not stem:
             return files
         if len(files) > 1:

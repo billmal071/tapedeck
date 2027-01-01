@@ -44,9 +44,16 @@ if url.endswith('/12'):
 if url.endswith('/13'):
     print(sys.argv[[i for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('before_dl:')][0] + 1].split(':', 1)[1].split(' ')[0] + ' [1]', flush=True); finished(out + '/z.mp4'); sys.exit()
 if url.split('/')[-1].startswith('77'):
-    names = ['v #1.mp4', 'v #2.mp4'] if url.endswith('/772') else ['v.mp4']
+    names = ['v #1.mp4', 'v #2.mp4'] if url.endswith(('/772', '/775')) else ['v.mp4']
     for n in names:
-        path = os.path.join(out, url.split('/')[-1] + ' ' + n); os.makedirs(out, exist_ok=True); open(path, 'w').write(url); finished(path)
+        path = os.path.join(out, url.split('/')[-1] + ' ' + n); os.makedirs(out, exist_ok=True)
+        if os.path.exists(path):
+            print('[download] ' + path + ' has already been downloaded')
+        else:
+            open(path, 'w').write(url + ' ' + n)
+        finished(path)
+    if url.endswith('/775') and tries > 1:
+        sys.exit('ERROR: HTTP Error 404: Not Found')
     if url.endswith('/773'):
         print('[download] Title does not pass filter (!is_live), skipping ..')
     sys.exit()
@@ -121,6 +128,32 @@ class UnitTest(unittest.TestCase):
             path = os.path.join(d, 'a.mp4'); open(path, 'w').close()
             self.assertEqual(rename([path], 'Holiday'), [os.path.join(d, 'Holiday.mp4')])
             self.assertEqual(os.listdir(d), ['Holiday.mp4'])
+
+    def test_a_taken_name_is_safe_on_drives_without_hard_links(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.link', side_effect=OSError('not supported')):
+            for name in ('a.mp4', 'Holiday.mp4'):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write(name)
+            self.assertEqual(os.path.basename(rename([os.path.join(d, 'a.mp4')], 'Holiday')[0]), 'Holiday (2).mp4')
+            with open(os.path.join(d, 'Holiday.mp4')) as f:
+                self.assertEqual(f.read(), 'Holiday.mp4')
+
+    def test_a_shortcut_to_a_video_never_replaces_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            real, link = os.path.join(d, 'Holiday.mp4'), os.path.join(d, 'a - 50.mp4')
+            with open(real, 'w') as f:
+                f.write('video')
+            os.symlink('Holiday.mp4', link)
+            rename([link], 'Holiday')
+            with open(real) as f:
+                self.assertEqual(f.read(), 'video')
+
+    def test_a_long_name_keeps_one_extension(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'a.mp4'); open(path, 'w').close()
+            name = os.path.basename(rename([path], safe_name('あ' * 59 + '.mp4'))[0])
+            self.assertEqual(name, 'あ' * 59 + '.mp4')
+            self.assertLess(len(os.path.basename(rename([os.path.join(d, name)], safe_name('あ' * 100))[0]).encode()), 200)
 
     def test_many_renames_to_one_name_lose_nothing(self):
         with tempfile.TemporaryDirectory() as d:
@@ -333,7 +366,7 @@ class HostProcessTest(unittest.TestCase):
         second = self.named('773', 'same')['files'][0]
         self.assertEqual(os.path.basename(second), 'same (2).mp4')
         with open(first) as f:
-            self.assertTrue(f.read().endswith('/771'))
+            self.assertIn('/771', f.read())
 
     def test_a_name_cannot_leave_the_folder(self):
         out = os.path.join(self.tmp.name, 'out')
@@ -379,8 +412,60 @@ class HostProcessTest(unittest.TestCase):
 
     def test_a_post_that_was_partly_live_is_checked_again(self):
         self.named('773', 'game')
-        self.named('773', 'game')
-        self.assertEqual(self.attempts(773), 2)
+        self.assertEqual(self.named('773', 'game')['state'], 'skipped')
+        self.assertEqual(self.named('773', None)['state'], 'skipped')
+        self.assertEqual(self.attempts(773), 3)
+        self.assertEqual(self.in_folder(), ['game.mp4'])
+
+    def read_file(self, name):
+        with open(os.path.join(self.tmp.name, 'out', name)) as f:
+            return f.read()
+
+    def test_a_name_reused_by_another_post_is_not_mistaken_for_the_first(self):
+        os.remove(self.named('771', 'clip')['files'][0])
+        self.named('774', 'Clip')
+        again = self.named('771', 'beach')
+        self.assertEqual(again['state'], 'saved')
+        self.assertIn('/771', self.read_file('beach.mp4'))
+        self.assertIn('/774', self.read_file('Clip.mp4'))
+
+    def test_only_the_missing_video_of_a_post_is_fetched(self):
+        self.named('772', 'match')
+        os.remove(os.path.join(self.tmp.name, 'out', 'match #1.mp4'))
+        self.assertEqual(self.named('772', None)['state'], 'saved')
+        self.assertEqual(self.in_folder(), ['match #1.mp4', 'match #2.mp4'])
+        self.assertIn('v #1', self.read_file('match #1.mp4'))
+        self.assertIn('v #2', self.read_file('match #2.mp4'))
+
+    def test_names_survive_a_failed_second_try(self):
+        self.named('775', 'match')
+        os.remove(os.path.join(self.tmp.name, 'out', 'match #1.mp4'))
+        self.assertEqual(self.named('775', None)['state'], 'failed')
+        for _ in range(40):  # the names go back just after the failure is reported
+            if 'match #2.mp4' in self.in_folder():
+                break
+            time.sleep(0.05)
+        self.assertIn('match #2.mp4', self.in_folder())
+        self.assertIn('v #2', self.read_file('match #2.mp4'))
+
+    def test_a_record_cut_off_mid_line_does_not_spoil_the_next(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        with open(os.path.join(out, '.saved.jsonl'), 'w') as f:
+            f.write('{"id": "9", "fi')
+        self.named('771', 'Holiday')
+        self.assertEqual(self.named('771', 'Holiday')['state'], 'skipped')
+
+    def test_a_symlinked_record_is_neither_read_nor_written(self):
+        out, outside = os.path.join(self.tmp.name, 'out'), os.path.join(self.tmp.name, 'outside')
+        os.makedirs(out)
+        line = '{"id": "771", "files": ["x.mp4"], "info": {}}\n'
+        for path, text in ((outside, line), (os.path.join(out, 'x.mp4'), '')):
+            with open(path, 'w') as f:
+                f.write(text)
+        os.symlink(outside, os.path.join(out, '.saved.jsonl'))
+        self.assertEqual(self.named('771', None)['state'], 'saved')
+        with open(outside) as f:
+            self.assertEqual(f.read(), line)
 
     def test_a_typed_extension_is_not_doubled(self):
         self.assertEqual(os.path.basename(self.named('771', 'clip.MP4')['files'][0]), 'clip.mp4')

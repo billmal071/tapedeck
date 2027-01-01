@@ -54,6 +54,7 @@ function renderNames() {
 }
 
 function stopPlaying() {
+  if (document.activeElement === $('tv-video')) cards.get(playing?.id)?.querySelector('.watch').focus({ preventScroll: true });
   if (playing?.pieces) port?.postMessage({ type: 'stop' });
   if (playing?.url) URL.revokeObjectURL(playing.url);
   playing = null;
@@ -66,15 +67,21 @@ function load(index) {
   Object.assign(playing, { index, token: ++token, pieces: [], percent: 0 });
   if (!port) connect();
   port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
+  const which = playing.files.length > 1 ? `, video ${index + 1} of ${playing.files.length}` : '';
+  $('announce').textContent = `Loading ${nameOf(rows.get(playing.id))}${which}`;
+  renderTV();
 }
 
 function watch(id) {
+  if (setupProblem === OUTDATED) { // it would not understand the request
+    $('notice').textContent = OUTDATED;
+    return;
+  }
   stopPlaying();
   picked = id;
   playing = { id, files: rows.get(id).files, from: document.activeElement };
   load(0);
   render();
-  $('announce').textContent = `Loading ${nameOf(rows.get(id))}`;
   document.querySelector('.screen').scrollIntoView({ block: 'nearest' });
 }
 
@@ -106,7 +113,9 @@ function renderTV() {
   const picture = safeThumbnail(info.thumbnail);
   if (picture && $('tv-picture').getAttribute('src') !== picture) $('tv-picture').src = picture;
   $('tv-picture').hidden = !picture;
-  $('tv-picture').parentElement.classList.toggle('failed', row?.state === 'failed');
+  const screen = document.querySelector('.screen').classList;
+  screen.toggle('failed', row?.state === 'failed');
+  screen.toggle('loading', !!playing?.pieces);
 
   const all = [...rows.values()];
   const done = all.filter((r) => r.state === 'saved' || r.state === 'skipped').length;
@@ -225,13 +234,19 @@ function start(items) {
 
 const skippedNote = (n) => (n ? `${n} link${n > 1 ? 's' : ''} skipped. Only X post links work.` : '');
 
+function backToQueue() {
+  stopPlaying();
+  picked = null;
+}
+
 function submit() {
   const items = toQueue(parseLinks($('links').value), rows);
   if (!items.length) return;
   const skipped = otherLinks($('links').value);
   $('links').value = '';
   $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
-  if (!playing) picked = null; // adding a link does not interrupt what is on
+  if (!playing || playing.over) backToQueue(); // adding a link does not interrupt what is on
+  $('links').focus({ preventScroll: true }); // the button or name box just used is going away
   start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
   updateButton();
 }
@@ -314,8 +329,12 @@ $('effects').addEventListener('click', () => {
 });
 // A post with several videos plays them one after another.
 $('tv-video').addEventListener('ended', () => {
-  if (playing && playing.index + 1 < playing.files.length) load(playing.index + 1);
+  if (!playing) return;
+  if (playing.index + 1 < playing.files.length) return load(playing.index + 1);
+  playing.over = true; // it can be replayed until there is something newer to show
+  if (isBusy(rows)) { backToQueue(); render(); }
 });
+$('tv-video').addEventListener('play', () => { if (playing) playing.over = false; });
 $('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
 chrome.storage.local.get(['useCookies', 'calm'], (s) => {
   $('cookies').checked = s.useCookies === true;

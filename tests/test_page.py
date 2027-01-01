@@ -40,7 +40,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:5}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:6}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -61,7 +61,7 @@ class PageTest(unittest.TestCase):
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:5}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:6}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -79,7 +79,7 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:5});
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:6});
             const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
@@ -127,13 +127,48 @@ class PageTest(unittest.TestCase):
     def test_clearing_a_loading_tape_tells_the_helper(self):
         self.run_page(self.WATCHING + '''$('clear').click(); ok('stop sent', sent.at(-1).type==='stop');''')
 
+    TWO = '''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['/d/a.mp4','/d/b.mp4']});
+            const button=document.querySelector('li .watch'), video=$('tv-video'); button.focus(); button.click();
+            const piece=(last)=>host.message({type:'chunk',token:sent.findLast(m=>m.type==='read').token,data:btoa('ab'),size:8,last});
+            const end=()=>video.dispatchEvent(new Event('ended')); const mode=()=>$('osd-mode').textContent; piece(true);'''
+
+    def test_the_second_video_shows_that_it_is_loading(self):
+        self.run_page(self.TWO + '''end(); piece(false); const z=e=>Number(getComputedStyle(e).zIndex);
+            ok('asked', sent.at(-1).name==='b.mp4'); ok('loading', mode().includes('LOADING') && $('osd-value').textContent==='25%');
+            ok('on top of the first video', z(document.querySelector('.osd')) > z(video));
+            ok('said aloud', $('announce').textContent.includes('2 of 2'));
+            piece(true); ok('then below', z(document.querySelector('.osd')) < z(video));''')
+
+    def test_focus_is_kept_when_the_second_video_cannot_play(self):
+        self.run_page(self.TWO + '''ok('player has focus', document.activeElement===video); end();
+            host.message({type:'notice',token:sent.at(-1).token,error:'gone'});
+            ok('back on the tape', document.activeElement===button);''')
+
+    def test_the_tv_moves_on_after_a_video_ends(self):
+        start = self.TWO + "end(); piece(true); const next=()=>{type('https://x.com/b/status/2'); $('go').click(); st('2',{state:'downloading',percent:5});};"
+        self.run_page(start + '''end(); next(); ok('recording', mode().includes('REC') && video.hidden);''')
+        self.run_page(start + '''next(); ok('not interrupted', !video.hidden); ok('still marked', !!document.querySelector('li.picked'));
+            video.focus(); end(); ok('recording', mode().includes('REC') && video.hidden); ok('focus', document.activeElement===button);''')
+        self.run_page(start + '''end(); video.dispatchEvent(new Event('play')); next(); ok('replay is not interrupted', !video.hidden);''')
+
+    def test_watching_waits_for_an_up_to_date_helper(self):
+        self.run_page('''host.message({type:'ready',version:4,ytdlp:'y',ffmpeg:true}); type('https://x.com/a/status/1'); $('go').click();
+            st('1',{state:'saved',files:['/d/a.mp4']}); document.querySelector('li .watch').click();
+            ok('not asked', !sent.some(m=>m.type==='read')); ok('not loading', !$('osd-mode').textContent.includes('LOADING'));
+            ok('told why', $('notice').textContent.includes('out of date'));''')
+
+    def test_the_cursor_returns_to_the_links_after_enter_in_a_name_box(self):
+        self.run_page('''type('https://x.com/a/status/1'); const input=document.querySelector('#names input'); input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+            ok('sent', sent.at(-1).type==='download'); ok('focus', document.activeElement===$('links'));''')
+
     def test_adding_a_link_does_not_stop_the_video(self):
         self.run_page(self.WATCHING + '''piece(true); type('https://x.com/b/status/2'); $('go').click();
             ok('still playing', !$('tv-video').hidden && !!$('tv-video').src);''')
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:5}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:6}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')

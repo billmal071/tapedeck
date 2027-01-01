@@ -101,7 +101,7 @@ test('resting the mouse near a bottom edge does not make things jitter', opts, a
 
 const places = `return JSON.stringify([...document.querySelectorAll('#rows li, .tape, #go, #open, .watch, .knob, .thumb img, #cookies')].map((el) => {
   const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
-  return [el.id || el.className || el.tagName, ...[r.x, r.y + scrollY, r.width, r.height].map(Math.round), s.rotate, s.scale, getComputedStyle(el, '::after').bottom, getComputedStyle(el, '::after').scale];
+  return [el.id || el.classList[0] || el.tagName, ...[r.x, r.y + scrollY, r.width, r.height].map(Math.round), s.rotate, s.scale, getComputedStyle(el, '::after').bottom, getComputedStyle(el, '::after').scale];
 }));`;
 
 for (const [name, setup] of [
@@ -123,13 +123,37 @@ for (const [name, setup] of [
       await wait(60);
       assert.equal(await run(places), still, `hovering ${selector}`);
     }
-    const { x, top, bottom } = await box('#open');
-    const press = { x, y: (top + bottom) / 2, button: 'left', clickCount: 1 };
-    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...press });
-    assert.equal(await run(places), still, 'pressing #open');
-    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...press });
+    for (const selector of ['#open', '.login', 'li .watch']) {
+      const { x, top, bottom } = await box(selector);
+      const press = { x, y: (top + bottom) / 2, button: 'left', clickCount: 1 };
+      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...press });
+      assert.equal(await run(places), still, `pressing ${selector}`);
+      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...press });
+      await run('document.querySelector(".thumb img").hidden = false;'); // redrawing hides it, as this tape has no picture
+      assert.equal(await run(places), still, `after pressing ${selector}`);
+    }
+    const knob = 'return getComputedStyle(document.getElementById("cookies"), "::after").left';
+    await wait(200); // settled after the press above
+    const atOnce = await run(`document.getElementById("cookies").click(); ${knob}`);
+    await wait(200);
+    assert.equal(atOnce, await run(knob), 'the switch jumps, it does not slide');
   });
 }
+
+test('resting the mouse at the rim of a knob does not make it flicker', opts, async () => {
+  await open();
+  const { x, top, bottom } = await box('.knob + .knob');
+  await run('window.turns = 0; document.querySelector(".knob + .knob").addEventListener("transitionrun", () => { turns++; });');
+  let most = 0;
+  for (const gap of [0, 0.2, 0.4, 0.6]) { // the flicker lived in a band this narrow, just outside the 20px radius
+    await mouse(1, 1);
+    await wait(300);
+    await run('turns = 0;');
+    for (let i = 0; i < 14; i++) { await mouse(x + (i % 2) / 10, (top + bottom) / 2 + 20 + gap); await wait(22); }
+    most = Math.max(most, await run('return turns'));
+  }
+  assert.ok(most <= 1, `turned ${most} times`);
+});
 
 test('with effects on, a tape rises but its shelf stays put', opts, async () => {
   await open();
