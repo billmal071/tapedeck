@@ -83,11 +83,15 @@ download_python() {
   rm "$runtime/python.tar.gz"
 }
 
+pip_install() {
+  PIP_CONFIG_FILE=/dev/null "$python" -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --retries 2 --only-binary :all: "$@"
+}
+
 add_tools() {  # the latest yt-dlp and ffmpeg. If they do not work, $problem says why.
   echo "Getting the latest yt-dlp and ffmpeg. This can take a minute or two."
   problem="$no_download"
-  PIP_CONFIG_FILE=/dev/null "$python" -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --only-binary :all: \
-    --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || return 1
+  # Without internet pip keeps the version it has and calls that a success, so yt-dlp is always fetched again.
+  pip_install --force-reinstall --no-deps yt-dlp && pip_install --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || return 1
   problem="yt-dlp or ffmpeg does not run on this computer. Nothing was changed."
   local ffmpeg
   ffmpeg="$(env -u IMAGEIO_FFMPEG_EXE "$python" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())' 2>/dev/null)" || return 1
