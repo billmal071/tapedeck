@@ -17,9 +17,15 @@
     Push-Location
     try {
         $manifest = "$folder\manifest.json"
-        if ((Test-Path -LiteralPath $folder) -and -not ((Test-Path -LiteralPath $manifest) -and (Get-Content -Raw -LiteralPath $manifest) -match '"Tape Deck"')) {
+        $there = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+        # A link leads to a folder that someone made for something else.
+        if ($there -and ($there.LinkType -or -not ((Test-Path -LiteralPath $manifest) -and (Get-Content -Raw -LiteralPath $manifest) -match '"Tape Deck"'))) {
             throw 'Your user folder already has something else called Tape Deck for Chrome. Rename it, then run this again. Nothing was changed.'
         }
+        $place = if ($there) { $folder } else { $env:USERPROFILE }
+        try { [IO.File]::Create("$place\" + [IO.Path]::GetRandomFileName(), 1, 'DeleteOnClose').Dispose() }
+        catch { throw "Tape Deck may not change $place. Nothing was changed." }
+
         [IO.Directory]::CreateDirectory($work) | Out-Null
         # Windows' own curl and tar can trip over names in other alphabets, so give them none.
         Set-Location -LiteralPath $work
@@ -38,7 +44,10 @@
             [IO.Directory]::CreateDirectory($folder) | Out-Null
             Get-ChildItem -LiteralPath "$work\extension" -Force | Copy-Item -Destination $folder -Recurse -Force
         } catch {
-            throw "The helper is ready, but the extension could not be copied to $folder. Close what uses that folder, check your free space, then run this again."
+            $why = $_.Exception.Message
+            # Half a folder would look like someone else's the next time.
+            if (-not $there) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+            throw "The helper is ready, but the extension could not be copied to $folder. $why Once that is solved, run this again. If something has that folder open, close it first."
         }
         $done = $true
     } catch {

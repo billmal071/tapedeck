@@ -8,12 +8,13 @@ stop() { echo "$1" >&2; exit 1; }
 # In a function, so that a script cut off while downloading does nothing.
 main() {
   local folder="$HOME/Tape Deck for Chrome"
-  if [ -e "$folder" ] && ! grep -q '"Tape Deck"' "$folder/manifest.json" 2>/dev/null; then
+  # A link leads to a folder that someone made for something else.
+  if [ -L "$folder" ] || { [ -e "$folder" ] && ! grep -q '"Tape Deck"' "$folder/manifest.json" 2>/dev/null; }; then
     stop "Your home folder already has something else called Tape Deck for Chrome. Rename it, then run this again. Nothing was changed."
   fi
 
-  local place="$HOME"
-  if [ -e "$folder" ]; then place="$folder"; fi
+  local place="$HOME" first=yes
+  if [ -e "$folder" ]; then place="$folder" first=no; fi
   [ -w "$place" ] || stop "Tape Deck may not change $place. Nothing was changed."
 
   work="$(mktemp -d)"
@@ -26,8 +27,11 @@ main() {
 
   # Last, so that a failed update leaves the extension and the helper matching. Over the old one, so that
   # nothing else someone keeps in that folder is lost.
-  { mkdir -p "$folder" && cp -R "$work/extension/." "$folder"; } \
-    || stop "The helper is ready, but the extension could not be copied to $folder. Check your free space, then run this again."
+  if ! { mkdir -p "$folder" && cp -Rf "$work/extension/." "$folder"; }; then
+    # Half a folder would look like someone else's the next time.
+    if [ "$first" = yes ]; then rm -rf "$folder"; fi
+    stop "The helper is ready, but the extension could not be copied to $folder. The reason is above. Once that is solved, run this again."
+  fi
   if [ "$(uname -s)" = Darwin ]; then open -R "$folder" 2>/dev/null || true; else xdg-open "$HOME" >/dev/null 2>&1 || true; fi
 }
 main

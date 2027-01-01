@@ -44,3 +44,5 @@ jobs:
   try:
     needs: publish
     uses: ./.github/workflows/public-install.yml
+    with:
+      published: ${{ github.sha }}
