@@ -114,13 +114,13 @@ try {
         Get-Python
         Add-Tools
     }
-    Copy-Item -LiteralPath "$PSScriptRoot\xvs_host.py" -Destination $runtime
+    Copy-Item -LiteralPath "$PSScriptRoot\tapedeck.py" -Destination $runtime
 
     $key = [Convert]::FromBase64String((Get-Content -Raw -LiteralPath "$PSScriptRoot\..\extension\manifest.json" | ConvertFrom-Json).key)
     $extension = -join ((Get-Sha256 $key).Substring(0, 32).ToCharArray() | ForEach-Object { [char](97 + [Convert]::ToInt32("$_", 16)) })
-    $registration = 'dev.godofshinobi.xvs.json'
+    $registration = 'dev.godofshinobi.tapedeck.json'
     [IO.File]::WriteAllText("$runtime\$registration", ([ordered]@{
-        name = 'dev.godofshinobi.xvs'; description = 'Tape Deck helper'; path = $run; type = 'stdio'; allowed_origins = @("chrome-extension://$extension/")
+        name = 'dev.godofshinobi.tapedeck'; description = 'Tape Deck helper'; path = $run; type = 'stdio'; allowed_origins = @("chrome-extension://$extension/")
     } | ConvertTo-Json))
     # cmd reads a .bat as it goes: "& exit" stops it reading on in a newer one when the helper ends.
     [IO.File]::WriteAllText("$runtime\run.bat", (@(
@@ -128,14 +128,14 @@ try {
         "rem runtime: $new"
         'cd /d "%~dp0"'
         "set ""PATH=%~dp0$new\bin;%SystemRoot%\System32;%SystemRoot%"""
-        'set "TAPE_DECK=%~dp0"'
-        """%~dp0$new\python\python.exe"" -I ""%~dp0$new\xvs_host.py"" & exit"
+        'set "TAPEDECK=%~dp0"'
+        """%~dp0$new\python\python.exe"" -I ""%~dp0$new\tapedeck.py"" & exit"
         '') -join "`r`n"))
 
     try { Move-IntoPlace "$runtime\run.bat" $run } catch { throw 'Another program is using run.bat in the Tape Deck folder. Wait a minute, then run this again.' }
     $switched = $true
     Move-IntoPlace "$runtime\$registration" "$app\$registration"
-    New-Item -Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\dev.godofshinobi.xvs' -Value "$app\$registration" -Force | Out-Null
+    New-Item -Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\dev.godofshinobi.tapedeck' -Value "$app\$registration" -Force | Out-Null
 
     try {
         $running = (Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }) -join "`n"

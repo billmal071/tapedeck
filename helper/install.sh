@@ -20,21 +20,18 @@ size="60 MB"
 case "$(uname -s)" in
   Darwin)
     app="$HOME/Library/Application Support/Tape Deck"
-    old_app="$HOME/Library/Application Support/X Video Saver"
     chrome="$HOME/Library/Application Support/Google/Chrome" ;;
   *)
-    app="$HOME/.local/share/tape-deck"
-    old_app="$HOME/.local/share/x-video-saver"
+    app="$HOME/.local/share/tapedeck"
     chrome="${XDG_CONFIG_HOME:-$HOME/.config}/google-chrome"
     chromium="${XDG_CONFIG_HOME:-$HOME/.config}/chromium"
     size="120 MB"
-    # As downloads_folder in xvs_host.py: the home folder itself means there is no better answer.
+    # As downloads_folder in tapedeck.py: the home folder itself means there is no better answer.
     case "$(xdg-user-dir DOWNLOAD 2>/dev/null || true)" in
       "$HOME" | "$HOME/") ;;
       /*) downloads="$(xdg-user-dir DOWNLOAD)" ;;
     esac ;;
 esac
-old_videos="$HOME/Downloads/X Videos"
 videos="$downloads/Tape Deck"
 
 stop() { echo "$1" >&2; exit 1; }
@@ -43,16 +40,11 @@ no_download="Could not get what Tape Deck needs. Check your internet connection 
 if [ -e "$videos" ] && [ ! -d "$videos" ]; then
   stop "Downloads/Tape Deck is a file, so videos cannot be saved there. Rename it, then run this again. Nothing was changed."
 fi
-# Moving the videos folder would break downloads the old helper still has running.
 commands() {  # everything that is running, with accents in folder names as they are
   if [ "$(uname -s)" = Darwin ]; then env -u LC_ALL LC_CTYPE=UTF-8 ps -axwwo args=
   elif command -v ps >/dev/null; then LC_ALL=C.UTF-8 ps -axwwo args=
   else cat /proc/[0-9]*/cmdline 2>/dev/null | LC_ALL=C tr '\0' ' '; fi
 }
-old_tab_open() { case "$(commands)" in *"$old_app/xvs_host.py"*) ;; *) return 1 ;; esac; }
-if old_tab_open; then
-  stop "Let any downloads finish, close the X Video Saver tab in Chrome, then run this again. Nothing was changed."
-fi
 
 if command -v curl >/dev/null; then fetch() { curl -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o "$2" "$1"; }
 elif command -v wget >/dev/null; then fetch() { wget -nv --tries=3 --connect-timeout=20 -O "$2" "$1"; }  # all that a new Ubuntu has
@@ -116,12 +108,12 @@ if ! reuse; then
 fi
 
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
-cp "$here/xvs_host.py" "$runtime/xvs_host.py"
-printf '#!/bin/bash\n# runtime: %s\nexport PATH=%q TAPE_DECK=%q\nexec %q -I %q\n' \
-  "${runtime##*/}" "$runtime/bin:/usr/bin:/bin" "$app" "$python" "$runtime/xvs_host.py" > "$runtime/run.sh"
+cp "$here/tapedeck.py" "$runtime/tapedeck.py"
+printf '#!/bin/bash\n# runtime: %s\nexport PATH=%q TAPEDECK=%q\nexec %q -I %q\n' \
+  "${runtime##*/}" "$runtime/bin:/usr/bin:/bin" "$app" "$python" "$runtime/tapedeck.py" > "$runtime/run.sh"
 chmod +x "$runtime/run.sh"
 
-registration=dev.godofshinobi.xvs.json
+registration=dev.godofshinobi.tapedeck.json
 mkdir -p "$chrome/NativeMessagingHosts"
 "$python" -I - "$here" "$runtime/$registration" "$app/run.sh" <<'PY'
 import base64, hashlib, json, sys
@@ -130,7 +122,7 @@ with open(here + '/../extension/manifest.json') as f:
     key = base64.b64decode(json.load(f)['key'])
 ext_id = ''.join(chr(ord('a') + int(c, 16)) for c in hashlib.sha256(key).hexdigest()[:32])
 with open(target, 'w') as f:
-    json.dump({'name': 'dev.godofshinobi.xvs', 'description': 'Tape Deck helper', 'path': run,
+    json.dump({'name': 'dev.godofshinobi.tapedeck', 'description': 'Tape Deck helper', 'path': run,
                'type': 'stdio', 'allowed_origins': [f'chrome-extension://{ext_id}/']}, f, indent=2)
 PY
 [ -d "${chromium:-}" ] && mkdir -p "$chromium/NativeMessagingHosts" || chromium=
@@ -142,7 +134,6 @@ if [ -n "$chromium" ]; then
 fi
 mv -f "$runtime/$registration" "$chrome/NativeMessagingHosts/$registration"
 trap - EXIT INT HUP TERM
-rm -f "$app/xvs_host.py"  # where the first version kept it
 
 # An open tab may still use an older copy, and another installer may be making a new one.
 in_use="$(commands)" || true
@@ -151,25 +142,6 @@ for other in "$app"/runtime-*; do
     rm -rf "$other" || true
   fi
 done
-
-# This was called X Video Saver at first. Bring its videos along, and clear away only what its installer made.
-if old_tab_open; then
-  echo "An X Video Saver tab was opened meanwhile, so your older videos are still in Downloads/X Videos. Close it, then run this again to move them." >&2
-else
-  if [ -d "$old_videos" ] && [ ! -e "$videos" ]; then
-    if mv "$old_videos" "$videos"; then
-      echo "Your saved videos are now in Downloads/Tape Deck (it was Downloads/X Videos)."
-    elif [ -d "$old_videos" ]; then
-      echo "Could not move your saved videos. They are still in Downloads/X Videos. New ones go to Downloads/Tape Deck." >&2
-    fi
-  elif [ -d "$old_videos" ]; then
-    echo "Older videos are still in Downloads/X Videos. New ones go to Downloads/Tape Deck."
-  fi
-  if [ -d "$old_app" ]; then
-    rm -f "$old_app/xvs_host.py" "$old_app/run.sh" "$old_app"/.locks/*.lock
-    rmdir "$old_app/.locks" "$old_app" 2>/dev/null || true
-  fi
-fi
 
 # These browsers are shut off from the programs on the computer.
 sealed=

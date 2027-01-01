@@ -1,5 +1,5 @@
 # Installs or updates Tape Deck: irm https://tapedeck.godofshinobi.dev/install.ps1 | iex
-# The code is at https://github.com/billmal071/x-video-saver
+# The code is at https://github.com/billmal071/tapedeck
 
 # In a block, so that it leaves nothing behind in the window it is pasted into. "exit" would close that window.
 & {
@@ -10,7 +10,7 @@
     }
     $ErrorActionPreference = 'Stop'
     $folder = "$env:USERPROFILE\Tape Deck for Chrome"
-    $work = "$env:LOCALAPPDATA\tape-deck-" + [IO.Path]::GetRandomFileName().Substring(0, 8)
+    $work = "$env:LOCALAPPDATA\tapedeck-" + [IO.Path]::GetRandomFileName().Substring(0, 8)
     $no_download = 'Could not download Tape Deck. Check your internet connection, then run this again. Nothing was changed.'
     $done = $made = $false
 
@@ -29,9 +29,9 @@
         [IO.Directory]::CreateDirectory($work) | Out-Null
         # Windows' own curl and tar can trip over names in other alphabets, so give them none.
         Set-Location -LiteralPath $work
-        & curl.exe -fsSL --proto '=https' --retry 2 --connect-timeout 20 -o tape-deck.tar.gz https://tapedeck.godofshinobi.dev/tape-deck.tar.gz
+        & curl.exe -fsSL --proto '=https' --retry 2 --connect-timeout 20 -o tapedeck.tar.gz https://tapedeck.godofshinobi.dev/tapedeck.tar.gz
         if ($LASTEXITCODE) { throw $no_download }
-        & "$env:SystemRoot\System32\tar.exe" -xzf tape-deck.tar.gz
+        & "$env:SystemRoot\System32\tar.exe" -xzf tapedeck.tar.gz
         if ($LASTEXITCODE) { throw $no_download }
 
         # Windows does not run script files unless told to, and this tells it for this one only.

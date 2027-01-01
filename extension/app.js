@@ -1,7 +1,7 @@
 import { loginDomains, notAVideo, otherLinks, parseLinks, whose } from './links.js';
 import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, fileName, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
-const HOST = 'dev.godofshinobi.xvs';
+const HOST = 'dev.godofshinobi.tapedeck';
 const SETUP = disconnectNotice(false);
 // Chrome grants this when the login is switched on, and it is given back when switched off.
 const LOGIN = {

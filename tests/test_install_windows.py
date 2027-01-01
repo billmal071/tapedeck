@@ -6,9 +6,9 @@ if WINDOWS:
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import read_message, write_message  # noqa: E402
+from tapedeck import read_message, write_message  # noqa: E402
 
-KEY = r'Software\Google\Chrome\NativeMessagingHosts\dev.godofshinobi.xvs'
+KEY = r'Software\Google\Chrome\NativeMessagingHosts\dev.godofshinobi.tapedeck'
 SYSTEM = os.environ.get('SystemRoot', '')
 POWERSHELL = SYSTEM + r'\System32\WindowsPowerShell\v1.0\powershell.exe'
 
@@ -183,7 +183,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
 
     def start(self, **options):
         running = subprocess.Popen(as_chrome_starts_it(self.host()), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={'SystemRoot': SYSTEM, 'XVS_DIR': os.path.join(self.home, 'videos')}, **options)
+                                   env={'SystemRoot': SYSTEM, 'TAPEDECK_DIR': os.path.join(self.home, 'videos')}, **options)
         for stream in (running.stdin, running.stdout, running.stderr):
             self.addCleanup(stream.close)
         return running
@@ -209,7 +209,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.assertTrue(registered().startswith(self.app), registered())
         host = self.host()
         self.assertEqual(host['allowed_origins'], [f'chrome-extension://{extension_id()}/'])
-        self.assertEqual((host['name'], host['type'], host['path']), ('dev.godofshinobi.xvs', 'stdio', os.path.join(self.app, 'run.bat')))
+        self.assertEqual((host['name'], host['type'], host['path']), ('dev.godofshinobi.tapedeck', 'stdio', os.path.join(self.app, 'run.bat')))
         with open(host['path'], encoding='ascii') as f:
             self.assertNotIn(self.repo, f.read())
         self.works()
@@ -224,8 +224,8 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.install()
         self.assertEqual(self.runtimes(), [os.path.basename(self.current())])
         self.assertTrue(self.runtimes()[0].startswith(f"runtime-{python_version('install.ps1')}."))
-        self.assertEqual(sorted(os.listdir(self.current())), ['bin', 'python', 'xvs_host.py'])
-        self.assertEqual(sorted(os.listdir(self.app)), ['dev.godofshinobi.xvs.json', 'run.bat', *self.runtimes()])
+        self.assertEqual(sorted(os.listdir(self.current())), ['bin', 'python', 'tapedeck.py'])
+        self.assertEqual(sorted(os.listdir(self.app)), ['dev.godofshinobi.tapedeck.json', 'run.bat', *self.runtimes()])
 
     def test_an_update_downloads_python_only_once(self):
         self.install()
@@ -270,7 +270,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         old, used, new = (os.path.join(self.app, n) for n in ('runtime-3.12.0.old', 'runtime-3.12.0.used', 'runtime-3.12.0.new'))
         for folder in (old, used, new):
             os.makedirs(os.path.join(folder, 'bin'))
-        script = os.path.join(used, 'xvs_host.py')
+        script = os.path.join(used, 'tapedeck.py')
         with open(script, 'w') as f:
             f.write('import sys; print(1, flush=True); sys.stdin.read()')
         for folder in (old, used):
@@ -406,12 +406,12 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.works()
 
     def test_a_failure_after_the_switch_keeps_the_new_copy(self):
-        in_the_way = os.path.join(self.app, 'dev.godofshinobi.xvs.json')
+        in_the_way = os.path.join(self.app, 'dev.godofshinobi.tapedeck.json')
         os.makedirs(in_the_way)
         said = self.refused()
         self.assertNotIn('Nothing was changed', said)
         self.assertIn('again to finish', said)
-        self.assertTrue(os.path.exists(os.path.join(self.current(), 'xvs_host.py')))
+        self.assertTrue(os.path.exists(os.path.join(self.current(), 'tapedeck.py')))
         self.assertIsNone(registered())
         os.rmdir(in_the_way)
         self.install()

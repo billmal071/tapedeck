@@ -14,7 +14,7 @@ complete() {
   git fetch -q origin main && git merge-base --is-ancestor "${1:-$online}" "$online" || return 1
   rm -rf "$work/ours" "$work/theirs" && mkdir -p "$work/ours" "$work/theirs/site/public" || return 1
   git -c core.autocrlf=false archive "$online" extension helper site/public/install.sh site/public/install.ps1 | tar -xf - -C "$work/ours" || return 1
-  get tape-deck.tar.gz | tar -xzf - -C "$work/theirs" || return 1
+  get tapedeck.tar.gz | tar -xzf - -C "$work/theirs" || return 1
   get install.sh > "$work/theirs/site/public/install.sh" && get install.ps1 > "$work/theirs/site/public/install.ps1" || return 1
   diff -rq "$work/ours" "$work/theirs" >&2
 }

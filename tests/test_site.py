@@ -21,7 +21,7 @@ class SiteTest(unittest.TestCase):
             return f.read()
 
     def test_the_download_holds_the_extension_and_the_helper_only(self):
-        with tarfile.open(os.path.join(SITE, 'tape-deck.tar.gz')) as tar:
+        with tarfile.open(os.path.join(SITE, 'tapedeck.tar.gz')) as tar:
             names = tar.getnames()
         self.assertEqual({n.split('/')[0] for n in names}, {'extension', 'helper'})
         self.assertIn('extension/manifest.json', names)
@@ -130,7 +130,7 @@ class InstallLineTest(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(tools, 'temporary')), [])
         return done
 
-    def computer(self, download=os.path.join(SITE, 'tape-deck.tar.gz')):
+    def computer(self, download=os.path.join(SITE, 'tapedeck.tar.gz')):
         home, tools = tempfile.TemporaryDirectory(suffix=' of someone'), tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup); self.addCleanup(tools.cleanup)
         installed(home.name)
@@ -164,7 +164,7 @@ class InstallLineTest(unittest.TestCase):
         with open(os.path.join(tools, 'opened')) as f:
             self.assertIn(home, f.read())
         with open(os.path.join(tools, 'asked')) as f:
-            self.assertIn('https://tapedeck.godofshinobi.dev/tape-deck.tar.gz', f.read())
+            self.assertIn('https://tapedeck.godofshinobi.dev/tapedeck.tar.gz', f.read())
 
     def test_a_folder_that_is_not_ours_is_left_alone(self):
         home, tools = self.computer()
@@ -303,7 +303,7 @@ class InstallLineTest(unittest.TestCase):
 
     def test_half_a_download_changes_nothing(self):
         with tempfile.NamedTemporaryFile() as half:
-            with open(os.path.join(SITE, 'tape-deck.tar.gz'), 'rb') as f:
+            with open(os.path.join(SITE, 'tapedeck.tar.gz'), 'rb') as f:
                 half.write(f.read()[:9000]); half.flush()
             home, tools = self.computer(half.name)
             done = self.install(home, tools, check=False)
@@ -339,7 +339,7 @@ class OnlineTest(unittest.TestCase):
         for name in ('install.sh', 'install.ps1'):
             program(os.path.join(site, name), text)
         program(os.path.join(site, 'commit.txt'), commit + '\n')
-        subprocess.run(['tar', '-czf', os.path.join(site, 'tape-deck.tar.gz'), '-C', self.repo, 'extension', 'helper'], check=True)
+        subprocess.run(['tar', '-czf', os.path.join(site, 'tapedeck.tar.gz'), '-C', self.repo, 'extension', 'helper'], check=True)
         return commit
 
     def online(self, wanted, now, then=None, still_cached=None):
@@ -367,7 +367,7 @@ class OnlineTest(unittest.TestCase):
         self.assertEqual(self.online('', 'old'), (self.old, 0))
 
     def test_it_waits_while_a_part_is_still_the_old_one(self):
-        for count, part in enumerate(('install.sh', 'install.ps1', 'tape-deck.tar.gz')):
+        for count, part in enumerate(('install.sh', 'install.ps1', 'tapedeck.tar.gz')):
             with self.subTest(part):
                 subprocess.run(['rm', '-rf', os.path.join(self.sites, 'now')], check=True)
                 self.assertEqual(self.online(self.new, 'new', then='new', still_cached=part), (self.new, count + 1))
@@ -394,7 +394,7 @@ class WindowsInstallLineTest(unittest.TestCase):
         windows.fake_python(self.python)
         with open(os.path.join(self.app, 'run.bat'), 'w') as f:
             f.write(f'@echo off\nrem runtime: {name}\n')
-        self.curl(os.path.join(SITE, 'tape-deck.tar.gz'))
+        self.curl(os.path.join(SITE, 'tapedeck.tar.gz'))
 
     def curl(self, download, also=''):
         windows.exe(os.path.join(self.tools, 'curl.exe'), f"""
@@ -416,7 +416,7 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=90, env=env)
 
     def nothing_is_left_over(self):
-        self.assertEqual([n for n in os.listdir(self.local) if n.startswith('tape-deck-')], [])
+        self.assertEqual([n for n in os.listdir(self.local) if n.startswith('tapedeck-')], [])
 
     def test_one_line_sets_everything_up_and_again_updates_it(self):
         for _ in range(2):
@@ -437,7 +437,7 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
         with open(os.path.join(self.folder, 'my holiday.mp4')) as f:
             self.assertEqual(f.read(), 'mine')
         with open(os.path.join(self.tools, 'asked')) as f:
-            self.assertIn('https://tapedeck.godofshinobi.dev/tape-deck.tar.gz', f.read())
+            self.assertIn('https://tapedeck.godofshinobi.dev/tapedeck.tar.gz', f.read())
 
     def test_a_folder_that_is_not_ours_is_left_alone(self):
         os.makedirs(self.folder)
@@ -461,7 +461,7 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
         video = os.path.join(self.folder, 'my holiday.mp4')
         folder, file = f'os.mkdir({self.folder!r}); open({video!r}, "w").close()', f'open({self.folder!r}, "w").close()'
         for appears in (folder, file):
-            self.curl(os.path.join(SITE, 'tape-deck.tar.gz'), also='import os; ' + appears)
+            self.curl(os.path.join(SITE, 'tapedeck.tar.gz'), also='import os; ' + appears)
             for before in ('', 'function Copy-Item { throw "The disk is full." };'):
                 with self.subTest(appears, before=before):
                     done = self.install(before)
@@ -510,7 +510,7 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
 
     def test_half_a_download_changes_nothing(self):
         half = os.path.join(self.tools, 'half')
-        with open(os.path.join(SITE, 'tape-deck.tar.gz'), 'rb') as f, open(half, 'wb') as out:
+        with open(os.path.join(SITE, 'tapedeck.tar.gz'), 'rb') as f, open(half, 'wb') as out:
             out.write(f.read()[:9000])
         self.curl(half)
         done = self.install()

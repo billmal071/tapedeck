@@ -1,5 +1,5 @@
 // One entry per kind of link: what it looks like, and the id and tidy link we use for it.
-// The helper checks the tidy links again (SITES in helper/xvs_host.py).
+// The helper checks the tidy links again (SITES in helper/tapedeck.py).
 const KINDS = [
   [/https?:\/\/(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/gi,
     (user, id) => [id, `https://x.com/${user.replace(/\/web$/i, '')}/status/${id}`]],

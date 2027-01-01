@@ -7,7 +7,7 @@ import base64, functools, http.server, json, os, re, shutil, subprocess, sys, te
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path[:0] = [ROOT, os.path.join(ROOT, 'helper')]
 from tests import test_install_windows as windows  # noqa: E402
-from xvs_host import VERSION, read_message, write_message  # noqa: E402
+from tapedeck import VERSION, read_message, write_message  # noqa: E402
 
 WINDOWS = os.name == 'nt'
 NAME = 'Café 日本 🎬'
@@ -15,9 +15,9 @@ NAME = 'Café 日本 🎬'
 WITH_LOCAL_LINKS = f'''
 import re, sys
 sys.path.insert(0, sys.argv[1])
-import xvs_host
-xvs_host.SITES.append(('local:', re.compile(r'http://127\\.0\\.0\\.1:\\d+/(\\w+)\\.m3u8'), 'generic', {NAME + ' - %(id)s'!r}, ()))
-xvs_host.main()
+import tapedeck
+tapedeck.SITES.append(('local:', re.compile(r'http://127\\.0\\.0\\.1:\\d+/(\\w+)\\.m3u8'), 'generic', {NAME + ' - %(id)s'!r}, ()))
+tapedeck.main()
 '''
 
 
@@ -44,7 +44,7 @@ class RealInstallTest(unittest.TestCase):
         else:
             subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], env={'HOME': cls.home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}, check=True)
             cls.registration = os.path.join(cls.home, 'Library/Application Support/Google/Chrome' if sys.platform == 'darwin' else '.config/google-chrome',
-                                            'NativeMessagingHosts', 'dev.godofshinobi.xvs.json')
+                                            'NativeMessagingHosts', 'dev.godofshinobi.tapedeck.json')
         cls.look()
 
     @classmethod
@@ -94,7 +94,7 @@ class RealInstallTest(unittest.TestCase):
         item = {'id': '1', 'url': f'http://127.0.0.1:{server.server_port}/clip.m3u8'}
         system = os.path.join(os.environ['SystemRoot'], 'System32') if WINDOWS else '/usr/bin:/bin'
         said = self.talk([python, '-I', '-c', WITH_LOCAL_LINKS, self.runtime], {'type': 'download', 'items': [item]}, {'type': 'read', 'name': f'{NAME} - clip.mp4', 'token': 1},
-                         env={**os.environ, 'XVS_DIR': out, 'PATH': tools + os.pathsep + system})
+                         env={**os.environ, 'TAPEDECK_DIR': out, 'PATH': tools + os.pathsep + system})
         saved = next(m for m in said if m.get('state') in ('saved', 'failed'))
         self.assertEqual(saved.get('files'), [os.path.join(out, f'{NAME} - clip.mp4')], saved)
         sent = b''.join(base64.b64decode(m['data']) for m in said if m['type'] == 'chunk')

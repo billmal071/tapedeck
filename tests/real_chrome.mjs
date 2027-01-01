@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome',
   `${process.env.ProgramFiles}\\Google\\Chrome\\Application\\chrome.exe`].find((p) => existsSync(p));
-const profile = mkdtempSync(join(tmpdir(), 'xvs-real-'));
+const profile = mkdtempSync(join(tmpdir(), 'tapedeck-real-'));
 if (process.platform !== 'win32') { // Windows has one register for every profile
   mkdirSync(join(profile, 'NativeMessagingHosts'));
   copyFileSync(process.argv[2], join(profile, 'NativeMessagingHosts', basename(process.argv[2])));
@@ -42,7 +42,7 @@ try {
   };
   for (let i = 0; i < 100 && !(await evaluate('document.readyState === "complete" && !!globalThis.chrome?.runtime?.connectNative')); i++) await wait(50);
   const reply = await evaluate(`new Promise((resolve) => {
-    const port = chrome.runtime.connectNative('dev.godofshinobi.xvs');
+    const port = chrome.runtime.connectNative('dev.godofshinobi.tapedeck');
     port.onMessage.addListener(resolve);
     port.onDisconnect.addListener(() => resolve({ problem: chrome.runtime.lastError?.message }));
     port.postMessage({ type: 'ping' });

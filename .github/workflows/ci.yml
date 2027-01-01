@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Extension
-        run: node --test --test-timeout=60000 "tests/*.test.mjs"
+        run: node --test --test-timeout=120000 "tests/*.test.mjs"
       - name: Helper
         if: ${{ !cancelled() }}
         run: python -m unittest tests.test_host

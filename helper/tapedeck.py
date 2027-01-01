@@ -27,7 +27,7 @@ RETRY_SECONDS = 2
 FOLLOW_SECONDS = 10
 LOGIN_SECONDS = 60  # yt-dlp reads its login file when it starts, so an older one is not needed even if in use
 # Ours, not shared /tmp. run.sh says where, since an older copy of this may be running too.
-LOCKS = os.path.join(os.environ.get('TAPE_DECK') or os.path.dirname(os.path.abspath(__file__)), '.locks')
+LOCKS = os.path.join(os.environ.get('TAPEDECK') or os.path.dirname(os.path.abspath(__file__)), '.locks')
 LOGINS = os.path.join(os.path.dirname(LOCKS), '.logins')  # each file is here only while yt-dlp uses it
 CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
@@ -168,9 +168,9 @@ def full_link(url):
 def build_args(url, out_dir, login=None):
     _, extractors, template, _ = find_site(url)
     args = ['--ignore-config', '--no-quiet', '--newline', '--no-simulate',
-            '--progress-template', 'download:XVS %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
-            '--print', 'before_dl:XVSINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
-            '--print', 'after_move:XVSFILE %(filepath)s',
+            '--progress-template', 'download:TAPEDECK %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
+            '--print', 'before_dl:TAPEDECKINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
+            '--print', 'after_move:TAPEDECKFILE %(filepath)s',
             '--use-extractors', extractors,
             '--match-filters', '!is_live',  # a live broadcast would record without end
             '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', template]
@@ -315,8 +315,8 @@ def attempt(url, out_dir, login, status):
     part, key, best = 0, None, 0.0
     for line in proc.stdout:
         line = line.rstrip('\n')
-        if line.startswith('XVS '):
-            percent, _, current = line[4:].strip().partition('|')
+        if line.startswith('TAPEDECK '):
+            percent, _, current = line.removeprefix('TAPEDECK ').strip().partition('|')
             try:
                 percent = float(percent.rstrip('%'))
             except ValueError:
@@ -325,13 +325,13 @@ def attempt(url, out_dir, login, status):
                 part, key, best = part + 1, current, 0.0
             best = max(best, percent)
             status('downloading', part=part, percent=best)
-        elif line.startswith('XVSINFO '):
+        elif line.startswith('TAPEDECKINFO '):
             try:
-                status('downloading', info=trim(json.loads(line[8:])))
+                status('downloading', info=trim(json.loads(line.removeprefix('TAPEDECKINFO '))))
             except ValueError:
                 pass
-        elif line.startswith('XVSFILE '):
-            files.append(line[8:])
+        elif line.startswith('TAPEDECKFILE '):
+            files.append(line.removeprefix('TAPEDECKFILE '))
         else:
             if line.startswith('[download] ') and line.endswith(' has already been downloaded'):
                 already.add(line[len('[download] '):-len(' has already been downloaded')])
@@ -632,7 +632,7 @@ def main():
     end_downloads_with_us()
     clear_old_locks()
     clear_old_logins()
-    out_dir = os.environ.get('XVS_DIR') or os.path.join(downloads_folder(), 'Tape Deck')
+    out_dir = os.environ.get('TAPEDECK_DIR') or os.path.join(downloads_folder(), 'Tape Deck')
     pool = ThreadPoolExecutor(2)
     while True:
         try:

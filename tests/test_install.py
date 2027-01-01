@@ -2,10 +2,10 @@ import base64, hashlib, io, json, os, re, signal, subprocess, sys, tarfile, temp
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import read_message, write_message  # noqa: E402
+from tapedeck import read_message, write_message  # noqa: E402
 
 INSTALLER = os.path.join(ROOT, 'helper', 'install.sh')
-APP = 'Library/Application Support/Tape Deck' if sys.platform == 'darwin' else '.local/share/tape-deck'
+APP = 'Library/Application Support/Tape Deck' if sys.platform == 'darwin' else '.local/share/tapedeck'
 with open(INSTALLER) as f:
     PYTHON_VERSION = re.search(r'^python_version=(\S+)$', f.read(), re.M)[1]
 
@@ -78,13 +78,13 @@ class InstallTest(unittest.TestCase):
             self.install(home)
             sub = ('Library/Application Support/Google/Chrome' if sys.platform == 'darwin'
                    else '.config/google-chrome')
-            with open(os.path.join(home, sub, 'NativeMessagingHosts', 'dev.godofshinobi.xvs.json')) as f:
+            with open(os.path.join(home, sub, 'NativeMessagingHosts', 'dev.godofshinobi.tapedeck.json')) as f:
                 host = json.load(f)
             with open(os.path.join(ROOT, 'extension', 'manifest.json')) as f:
                 key = base64.b64decode(json.load(f)['key'])
             ext_id = ''.join(chr(ord('a') + int(c, 16)) for c in hashlib.sha256(key).hexdigest()[:32])
             self.assertEqual(host['allowed_origins'], [f'chrome-extension://{ext_id}/'])
-            self.assertEqual((host['name'], host['type']), ('dev.godofshinobi.xvs', 'stdio'))
+            self.assertEqual((host['name'], host['type']), ('dev.godofshinobi.tapedeck', 'stdio'))
 
             # macOS can stop Chrome running scripts kept in Documents, so the helper must be copied out of the repo
             self.assertTrue(host['path'].startswith(home), host['path'])
@@ -98,8 +98,6 @@ class InstallTest(unittest.TestCase):
             self.assertTrue(reply['ytdlp'])
             self.assertTrue(reply['ffmpeg'])
 
-    OLD_APP = ('Library', 'Application Support', 'X Video Saver') if sys.platform == 'darwin' else ('.local', 'share', 'x-video-saver')
-
     def stopped(self, home):
         """Runs the installer, expects it to stop before changing anything, and returns what it said."""
         everything = lambda: sorted(os.path.join(d, n) for d, dirs, names in os.walk(home) for n in dirs + names)
@@ -109,50 +107,10 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(everything(), before)
         return done.stderr
 
-    def test_waits_for_the_old_helper_to_finish(self):
-        with tempfile.TemporaryDirectory(suffix=' José a+b [1] (x)') as home:
-            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
-            self.put(home, *self.OLD_APP, 'xvs_host.py')
-            helper = os.path.join(home, *self.OLD_APP, 'xvs_host.py')
-            with open(helper, 'w') as f:
-                f.write('import sys; print(1, flush=True); sys.stdin.read()')
-            with subprocess.Popen([sys.executable, helper], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as running:
-                running.stdout.readline()
-                said = self.stopped(home)
-                self.assertIn('close the X Video Saver tab', said)
-                self.assertIn('downloads', said)
-                running.stdin.close()
-            self.install_over(home)
-            self.assertEqual(os.listdir(os.path.join(home, 'Downloads')), ['Tape Deck'])
-
     def test_a_file_in_the_way_of_the_videos_folder_stops_it(self):
         with tempfile.TemporaryDirectory() as home:
             self.put(home, 'Downloads', 'Tape Deck')
-            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
             self.assertIn('Downloads/Tape Deck is a file', self.stopped(home))
-
-    def test_a_move_that_fails_is_explained(self):
-        with tempfile.TemporaryDirectory() as home:
-            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
-            self.put(home, *self.OLD_APP)  # a file where the old helper's folder would be does not matter
-            installed(home)
-            os.chmod(os.path.join(home, 'Downloads'), 0o500)
-            try:
-                done = self.install(home, check=False)
-            finally:
-                os.chmod(os.path.join(home, 'Downloads'), 0o700)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertIn('still in Downloads/X Videos', done.stderr)
-            self.assertNotIn('are now in', done.stdout)
-
-    def test_videos_another_run_already_moved_are_no_problem(self):
-        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
-            installed(home)
-            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
-            program(os.path.join(tools, 'mv'), '#!/bin/sh\n/bin/mv "$@" || exit\ncase "$*" in *Videos*) exit 1 ;; esac\n')
-            done = self.install(home, tools=tools)
-            self.assertNotIn('Could not move', done.stderr)
-            self.assertIn('helper is ready', done.stdout)
 
     def install_over(self, home):
         installed(home)
@@ -162,30 +120,6 @@ class InstallTest(unittest.TestCase):
         os.makedirs(os.path.join(*path[:-1]), exist_ok=True)
         with open(os.path.join(*path), 'w') as f:
             f.write(path[-1])
-
-    def test_videos_and_helper_from_before_the_rename_move_over(self):
-        with tempfile.TemporaryDirectory() as home:
-            old_app = os.path.join(home, *(('Library', 'Application Support', 'X Video Saver') if sys.platform == 'darwin' else ('.local', 'share', 'x-video-saver')))
-            for name in ('xvs_host.py', 'run.sh'):
-                self.put(old_app, name)
-            self.put(old_app, '.locks', '1.lock')
-            for name in ('a.mp4', '.saved.jsonl'):
-                self.put(home, 'Downloads', 'X Videos', name)
-            self.assertIn('Downloads/Tape Deck', self.install_over(home))
-            self.assertEqual(os.listdir(os.path.join(home, 'Downloads')), ['Tape Deck'])
-            self.assertEqual(sorted(os.listdir(os.path.join(home, 'Downloads', 'Tape Deck'))), ['.saved.jsonl', 'a.mp4'])
-            self.assertFalse(os.path.exists(old_app))
-
-    def test_nothing_is_merged_or_deleted_when_both_folders_exist(self):
-        with tempfile.TemporaryDirectory() as home:
-            old_app = os.path.join(home, *(('Library', 'Application Support', 'X Video Saver') if sys.platform == 'darwin' else ('.local', 'share', 'x-video-saver')))
-            self.put(old_app, 'mine.txt')
-            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
-            self.put(home, 'Downloads', 'Tape Deck', 'b.mp4')
-            self.assertIn('X Videos', self.install_over(home))
-            self.assertEqual(os.listdir(os.path.join(home, 'Downloads', 'X Videos')), ['a.mp4'])
-            self.assertEqual(os.listdir(os.path.join(home, 'Downloads', 'Tape Deck')), ['b.mp4'])
-            self.assertEqual(os.listdir(old_app), ['mine.txt'])
 
     def network(self, tools, flag=None):
         """A curl that hands out a stand-in Python, and a checksum tool that accepts it."""
@@ -323,10 +257,10 @@ class InstallTest(unittest.TestCase):
             installed(home)
             app, hour_ago = os.path.join(home, APP), time.time() - 7200
             for name in ('runtime-3.12.0.old', 'runtime-3.12.0.busy', 'runtime-3.12.0.new'):
-                program(os.path.join(app, name, 'xvs_host.py'), 'import sys; print(1, flush=True); sys.stdin.read()')
+                program(os.path.join(app, name, 'tapedeck.py'), 'import sys; print(1, flush=True); sys.stdin.read()')
                 if not name.endswith('new'):  # one just made may belong to another installer that is still running
                     os.utime(os.path.join(app, name), (hour_ago, hour_ago))
-            with subprocess.Popen([sys.executable, os.path.join(app, 'runtime-3.12.0.busy', 'xvs_host.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as busy:
+            with subprocess.Popen([sys.executable, os.path.join(app, 'runtime-3.12.0.busy', 'tapedeck.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as busy:
                 busy.stdout.readline()
                 self.install(home)
                 left = runtimes(home)
@@ -355,12 +289,11 @@ class InstallTest(unittest.TestCase):
 
     def registration(self, home):
         chrome = 'Library/Application Support/Google/Chrome' if sys.platform == 'darwin' else '.config/google-chrome'
-        return os.path.join(home, chrome, 'NativeMessagingHosts', 'dev.godofshinobi.xvs.json')
+        return os.path.join(home, chrome, 'NativeMessagingHosts', 'dev.godofshinobi.tapedeck.json')
 
     def test_the_files_chrome_reads_are_swapped_whole(self):
         with tempfile.TemporaryDirectory() as home:
             self.install_over(home)
-            self.put(home, APP, 'xvs_host.py')  # where the first version kept it
             for path in (os.path.join(home, APP, 'run.sh'), self.registration(home)):
                 with open(path) as old:  # still the old file, if it was replaced and not written over
                     before = old.read()
@@ -368,7 +301,6 @@ class InstallTest(unittest.TestCase):
                     old.seek(0)
                     self.assertEqual(old.read(), before)
                     self.assertNotEqual(os.fstat(old.fileno()).st_ino, os.stat(path).st_ino)
-            self.assertFalse(os.path.exists(os.path.join(home, APP, 'xvs_host.py')))
 
     def test_stopping_just_after_the_switch_keeps_the_new_copy(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
@@ -379,7 +311,7 @@ class InstallTest(unittest.TestCase):
             self.assertNotIn('Nothing was changed', done.stderr)
             self.assertIn('again to finish', done.stderr)
             self.assertFalse(current(home).endswith('.before'))
-            self.assertTrue(os.path.exists(current(home, 'xvs_host.py')))
+            self.assertTrue(os.path.exists(current(home, 'tapedeck.py')))
             self.assertFalse(os.path.exists(self.registration(home)))  # so Chrome is never sent to a run.sh that is not there
             self.install(home)
             self.assertTrue(os.path.exists(self.registration(home)))
@@ -393,16 +325,6 @@ class InstallTest(unittest.TestCase):
                     pass
                 helper.stdin.close()
             self.assertEqual(os.listdir(os.path.join(home, APP, '.locks')), ['1.lock'])  # not in the copy's own folder
-
-    def test_an_old_tab_opened_during_the_download_keeps_its_videos_in_place(self):
-        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
-            installed(home)
-            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
-            # Nothing at the first look, the old helper at the second.
-            program(os.path.join(tools, 'ps'), f'#!/bin/sh\n[ ! -e {tools}/looked ] || echo "python3 {home}/{"/".join(self.OLD_APP)}/xvs_host.py"\ntouch {tools}/looked\n')
-            done = self.install(home, tools=tools)
-            self.assertEqual(os.listdir(os.path.join(home, 'Downloads')), ['X Videos'])
-            self.assertIn('still in Downloads/X Videos', done.stdout + done.stderr)
 
     def test_runs_whatever_cdpath_says(self):
         with tempfile.TemporaryDirectory() as home:

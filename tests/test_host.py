@@ -6,9 +6,9 @@ if WINDOWS:
     import _winapi, ctypes, uuid
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
-HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
+HOST = os.path.join(ROOT, 'helper', 'tapedeck.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import (build_args, classify, clear_old_locks, clear_old_logins, delete_login, download, downloads_folder, full_link, open_folder, plain_name, post_id, recall,  # noqa: E402
+from tapedeck import (build_args, classify, clear_old_locks, clear_old_logins, delete_login, download, downloads_folder, full_link, open_folder, plain_name, post_id, recall,  # noqa: E402
                       read_message, redirect_of, remember, rename, safe_name, valid_url, write_login, write_message)
 
 on_windows = unittest.skipUnless(WINDOWS, 'about Windows only')
@@ -164,7 +164,7 @@ class UnitTest(unittest.TestCase):
             open(path, 'w').close()
             def send(message):
                 sent.append((message['state'], recall(t, '1')['whole']))
-            with mock.patch.multiple('xvs_host', LOCKS=os.path.join(t, '.locks'), send=send, attempt=lambda *_: (0, [path], set(), [])):
+            with mock.patch.multiple('tapedeck', LOCKS=os.path.join(t, '.locks'), send=send, attempt=lambda *_: (0, [path], set(), [])):
                 download({'id': '1', 'url': 'https://x.com/a/status/1'}, t)
             self.assertEqual(sent, [('saved', True)])
 
@@ -195,14 +195,14 @@ class UnitTest(unittest.TestCase):
         for leads_to, url in [('https://www.tiktok.com/@some.one/video/77?_r=1', 'https://www.tiktok.com/@some.one/video/77'),
                               ('https://www.tiktok.com/@/video/77?_r=1', 'https://www.tiktok.com/@/video/77'),
                               ('https://m.tiktok.com/v/77.html?x=1', 'https://www.tiktok.com/@/video/77')]:
-            with mock.patch('xvs_host.redirect_of', return_value=leads_to):
+            with mock.patch('tapedeck.redirect_of', return_value=leads_to):
                 self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), url)
                 self.assertEqual(full_link('https://www.tiktok.com/t/ZMabc'), url)
                 self.assertTrue(valid_url(url))
         for leads_to in ['', 'https://www.tiktok.com/?_r=1', 'https://evil.io/@a/video/77', 'https://evil.io/?u=https://www.tiktok.com/@a/video/77']:
-            with mock.patch('xvs_host.redirect_of', return_value=leads_to):
+            with mock.patch('tapedeck.redirect_of', return_value=leads_to):
                 self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), 'https://vm.tiktok.com/ZMabc', leads_to)
-        with mock.patch('xvs_host.redirect_of', side_effect=AssertionError('asked')):
+        with mock.patch('tapedeck.redirect_of', side_effect=AssertionError('asked')):
             for url in ['https://www.tiktok.com/@a/video/7', 'https://x.com/a/status/1', 'https://www.instagram.com/p/A']:
                 self.assertEqual(full_link(url), url)
 
@@ -232,13 +232,13 @@ class UnitTest(unittest.TestCase):
                 self.assertEqual(redirect_of('https://vm.tiktok.com/ZMabc'), '')
 
     def test_a_silent_site_does_not_hold_up_a_short_link(self):
-        with self.site(lambda request: time.sleep(5)), mock.patch('xvs_host.FOLLOW_SECONDS', 0.3):
+        with self.site(lambda request: time.sleep(5)), mock.patch('tapedeck.FOLLOW_SECONDS', 0.3):
             start = time.time()
             self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), 'https://vm.tiktok.com/ZMabc')
             self.assertLess(time.time() - start, 2)
 
     def test_a_site_with_many_silent_addresses_does_not_either(self):
-        with mock.patch('xvs_host.redirect_of', side_effect=lambda url: time.sleep(3) or ''), mock.patch('xvs_host.FOLLOW_SECONDS', 0.3):
+        with mock.patch('tapedeck.redirect_of', side_effect=lambda url: time.sleep(3) or ''), mock.patch('tapedeck.FOLLOW_SECONDS', 0.3):
             start = time.time()
             self.assertEqual(full_link('https://vm.tiktok.com/ZMabc'), 'https://vm.tiktok.com/ZMabc')
             self.assertLess(time.time() - start, 2)
@@ -247,15 +247,15 @@ class UnitTest(unittest.TestCase):
         def attempt(url, out_dir, *_):
             path = os.path.join(out_dir, 'a - 77.mp4'); open(path, 'w').close()
             return 0, [path], set(), []
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt) as tries, \
-                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.send') as send, mock.patch('tapedeck.attempt', side_effect=attempt) as tries, \
+                mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')):
             for leads_to in ('', 'https://www.tiktok.com/@a/video/77', 'https://www.tiktok.com/@a/video/77'):
-                with mock.patch('xvs_host.redirect_of', return_value=leads_to):
+                with mock.patch('tapedeck.redirect_of', return_value=leads_to):
                     download({'id': '1', 'url': 'https://vm.tiktok.com/ZMa', 'name': 'Birthday' if not leads_to else None}, d, False)
             self.assertEqual(tries.call_count, 1)
             self.assertEqual(send.call_args[0][0]['files'], [os.path.join(d, 'Birthday.mp4')])
             self.assertEqual([n for n in os.listdir(d) if n.endswith('.mp4')], ['Birthday.mp4'])
-            with mock.patch('xvs_host.redirect_of', side_effect=AssertionError('asked')):  # the full link finds it too
+            with mock.patch('tapedeck.redirect_of', side_effect=AssertionError('asked')):  # the full link finds it too
                 download({'id': '2', 'url': 'https://www.tiktok.com/@a/video/77'}, d, False)
             self.assertEqual(tries.call_count, 1)
 
@@ -264,8 +264,8 @@ class UnitTest(unittest.TestCase):
             path = os.path.join(out_dir, 'a - 77.mp4')
             open(path, 'w').close()
             return 0, [path], set(), []
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt) as tries, \
-                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.redirect_of', return_value='https://www.tiktok.com/@a/video/77'):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.send') as send, mock.patch('tapedeck.attempt', side_effect=attempt) as tries, \
+                mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.redirect_of', return_value='https://www.tiktok.com/@a/video/77'):
             for code in ('ZMa', 'ZMb'):
                 download({'id': code, 'url': f'https://vm.tiktok.com/{code}'}, d, False)
         self.assertEqual(tries.call_count, 1)
@@ -309,7 +309,7 @@ class UnitTest(unittest.TestCase):
 
     def login(self, url, cookies):
         """What yt-dlp would read from the login file for this link: {(domain, name): cookie}."""
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.LOGINS', os.path.join(d, '.logins')):
             path = write_login(url, cookies)
             if not path:
                 return None
@@ -345,8 +345,8 @@ class UnitTest(unittest.TestCase):
                 if outcome == 'broken':
                     raise ValueError
                 return (0, [os.path.join(out_dir, 'a.mp4')], set(), []) if outcome == 'saved' else (1, [], set(), ['ERROR: HTTP Error 403: Forbidden'])
-            with self.subTest(outcome), tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt), \
-                    mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            with self.subTest(outcome), tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.send') as send, mock.patch('tapedeck.attempt', side_effect=attempt), \
+                    mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.LOGINS', os.path.join(d, '.logins')):
                 download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
                 self.assertEqual([had for _, had in seen], [True])
                 self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
@@ -354,7 +354,7 @@ class UnitTest(unittest.TestCase):
                     self.assertIn('even with your Chrome login', send.call_args[0][0]['error'])
 
     def test_a_login_left_by_a_crash_is_deleted(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', d):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.LOGINS', d):
             for name, age in (('old', 120), ('new', 0)):
                 path = os.path.join(d, name); open(path, 'w').close()
                 os.utime(path, (time.time() - age,) * 2)
@@ -362,11 +362,11 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(os.listdir(d), ['new'])  # yt-dlp may be about to read it
 
     def test_a_login_left_just_before_the_start_is_deleted_soon_after(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', d), mock.patch('xvs_host.LOGIN_SECONDS', 0.3):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.LOGINS', d), mock.patch('tapedeck.LOGIN_SECONDS', 0.3):
             ours = os.path.join(d, 'ours')
             for path in (os.path.join(d, 'left'), ours):
                 open(path, 'w').close()
-            with mock.patch('xvs_host.logins', {ours}):  # the retry may still need it
+            with mock.patch('tapedeck.logins', {ours}):  # the retry may still need it
                 clear_old_logins()
                 self.assertEqual(len(os.listdir(d)), 2)
                 for _ in range(60):
@@ -380,7 +380,7 @@ class UnitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             left = os.path.join(d, '.logins', 'left')
             os.mkdir(os.path.dirname(left)); open(left, 'w').close(); os.utime(left, (time.time() - 120,) * 2)
-            subprocess.run([sys.executable, HOST], stdin=subprocess.DEVNULL, env={**os.environ, 'TAPE_DECK': d}, timeout=30)
+            subprocess.run([sys.executable, HOST], stdin=subprocess.DEVNULL, env={**os.environ, 'TAPEDECK': d}, timeout=30)
             self.assertEqual(os.listdir(os.path.dirname(left)), [])
 
     def test_the_second_try_has_the_login_too(self):
@@ -390,15 +390,15 @@ class UnitTest(unittest.TestCase):
                 seen.append('secret-x' in f.read())
             os.remove(login)  # another tab's helper may have cleared it after a minute
             return 1, [], set(), ['ERROR: Connection reset']
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send'), mock.patch('xvs_host.attempt', side_effect=attempt), mock.patch('xvs_host.RETRY_SECONDS', 0), \
-                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.send'), mock.patch('tapedeck.attempt', side_effect=attempt), mock.patch('tapedeck.RETRY_SECONDS', 0), \
+                mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.LOGINS', os.path.join(d, '.logins')):
             download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
             self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
         self.assertEqual(seen, [True, True])
 
     def test_a_login_that_cannot_be_written_is_explained_and_leaves_nothing(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt') as tries, \
-                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.send') as send, mock.patch('tapedeck.attempt') as tries, \
+                mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.LOGINS', os.path.join(d, '.logins')):
             full = mock.Mock(side_effect=OSError(28, 'No space left on device'))
             real = os.fdopen
             def fdopen(fd, *a, **k):
@@ -444,7 +444,7 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(classify('ERROR: No suitable extractor found for URL https://e.com'), 'No video in this post')
 
     def test_a_second_signal_during_shutdown_does_not_hang(self):
-        code = 'import xvs_host as h\nwith h.proc_lock: h.shutdown()'
+        code = 'import tapedeck as h\nwith h.proc_lock: h.shutdown()'
         subprocess.run([sys.executable, '-c', code], cwd=os.path.join(ROOT, 'helper'), timeout=5, check=True)
 
     def test_a_name_is_used_on_drives_without_hard_links(self):
@@ -510,7 +510,7 @@ class UnitTest(unittest.TestCase):
 
     def test_characters_only_windows_forbids_are_dropped_only_there(self):
         for windows, used in [(True, 'Who won   A B'), (False, 'Who won? "A|B"*')]:
-            with mock.patch('xvs_host.WINDOWS', windows):
+            with mock.patch('tapedeck.WINDOWS', windows):
                 self.assertEqual(safe_name('Who won? "A|B"*'), used)
                 self.assertEqual(safe_name('a<b>c:d'), 'a b c d' if windows else 'a<b>c d')
 
@@ -525,13 +525,13 @@ class UnitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             usual = os.path.join(home, 'Downloads')
             for said, used in [(home + '/Téléchargements', home + '/Téléchargements'), (home, usual), (home + '/', usual), ('', usual), ('Downloads', usual)]:
-                with mock.patch('xvs_host.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
+                with mock.patch('tapedeck.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
                         mock.patch('subprocess.run', return_value=mock.Mock(stdout=os.fsencode(said + '\n'))) as run:
                     self.assertEqual(downloads_folder(), used)
                 self.assertEqual(run.call_args[0][0], ['xdg-user-dir', 'DOWNLOAD'])
                 self.assertEqual(run.call_args[1]['stdin'], subprocess.DEVNULL)  # ours is the line to Chrome
             for problem in (FileNotFoundError(), subprocess.TimeoutExpired('xdg-user-dir', 5)):
-                with mock.patch('xvs_host.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
+                with mock.patch('tapedeck.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
                         mock.patch('subprocess.run', side_effect=problem):
                     self.assertEqual(downloads_folder(), usual)
 
@@ -539,7 +539,7 @@ class UnitTest(unittest.TestCase):
     def test_windows_says_where_downloads_go(self):
         self.assertEqual(downloads_folder().lower(), os.path.expanduser(r'~\Downloads').lower())
         with downloads_moved() as moved:
-            asked = subprocess.run([sys.executable, '-X', 'utf8', '-c', 'import xvs_host; print(xvs_host.downloads_folder())'],
+            asked = subprocess.run([sys.executable, '-X', 'utf8', '-c', 'import tapedeck; print(tapedeck.downloads_folder())'],
                                    cwd=os.path.join(ROOT, 'helper'), capture_output=True, encoding='utf-8', check=True).stdout.strip()
             self.assertEqual(asked, moved)
 
@@ -579,10 +579,10 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(len(set(posts)), 800)
 
     def test_tabs_that_save_at_the_same_moment_lose_no_record(self):
-        code = ("import sys; from xvs_host import remember; print(1, flush=True); sys.stdin.readline()\n"
+        code = ("import sys; from tapedeck import remember; print(1, flush=True); sys.stdin.readline()\n"
                 "for i in range(50): remember(sys.argv[1], f'{sys.argv[2]}-{i}', ['a.mp4'], ['a.mp4'], '', {})")
         with tempfile.TemporaryDirectory() as d:
-            tabs = [subprocess.Popen([sys.executable, '-c', code, d, str(n)], cwd=os.path.join(ROOT, 'helper'), env={**os.environ, 'TAPE_DECK': d},
+            tabs = [subprocess.Popen([sys.executable, '-c', code, d, str(n)], cwd=os.path.join(ROOT, 'helper'), env={**os.environ, 'TAPEDECK': d},
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) for n in range(4)]
             for tab in tabs:
                 tab.stdout.readline()
@@ -595,7 +595,7 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(len(set(posts)), 200)
 
     def test_a_missing_yt_dlp_says_what_to_do(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), \
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), \
                 mock.patch.dict(os.environ, PATH=d):
             download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, False)
         self.assertEqual(send.call_args[0][0]['error'], f'yt-dlp not found. {INSTALL_AGAIN}.')
@@ -615,7 +615,7 @@ class HostProcessTest(unittest.TestCase):
         self.log, self.pid = os.path.join(t, 'log'), os.path.join(t, 'pid')
         for name in ('open', 'xdg-open'):
             program(t, name, '#!/bin/sh\necho "$1" > "$FAKE_LOG.opened"\n')
-        self.env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
+        self.env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], TAPEDECK_DIR=os.path.join(t, 'out'),
                         FAKE_LOG=self.log, FAKE_PID=self.pid)
         self.start()
 
@@ -635,7 +635,7 @@ class HostProcessTest(unittest.TestCase):
         usual = os.path.join(home, 'Downloads' if sys.platform == 'darwin' else 'Téléchargements')
         with downloads_moved() if WINDOWS else contextlib.nullcontext(usual) as downloads:
             self.end()
-            del self.env['XVS_DIR']
+            del self.env['TAPEDECK_DIR']
             self.env['HOME'] = home
             self.start()
             self.send('https://x.com/a/status/18')
