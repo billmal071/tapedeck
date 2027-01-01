@@ -87,6 +87,7 @@ try {
     [IO.File]::WriteAllText("$run.new", (@(
         '@echo off'
         "rem runtime: $new"
+        'cd /d "%~dp0"'
         "set ""PATH=%~dp0$new\bin;%SystemRoot%\System32;%SystemRoot%"""
         'set "TAPE_DECK=%~dp0"'
         """%~dp0$new\python\python.exe"" -I ""%~dp0$new\xvs_host.py"" & exit"

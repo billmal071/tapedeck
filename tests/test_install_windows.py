@@ -175,9 +175,9 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(registered(), encoding='utf-8') as f:
             return json.load(f)
 
-    def start(self):
+    def start(self, **options):
         running = subprocess.Popen(as_chrome_starts_it(self.host()), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={'SystemRoot': SYSTEM, 'XVS_DIR': os.path.join(self.home, 'videos')})
+                                   env={'SystemRoot': SYSTEM, 'XVS_DIR': os.path.join(self.home, 'videos')}, **options)
         for stream in (running.stdin, running.stdout, running.stderr):
             self.addCleanup(stream.close)
         return running
@@ -190,8 +190,8 @@ target = sys.argv[sys.argv.index('-o') + 1]
         running.stdin.close()
         self.assertEqual((running.wait(timeout=20), running.stdout.read(), running.stderr.read()), (0, b'', b''))
 
-    def works(self):
-        running = self.start()
+    def works(self, **options):
+        running = self.start(**options)
         reply = self.ping(running)
         self.assertEqual(reply['ytdlp'], os.path.join(self.current(), 'bin', 'yt-dlp.py'))
         self.assertTrue(reply['ffmpeg'])
@@ -207,6 +207,12 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(host['path'], encoding='ascii') as f:
             self.assertNotIn(self.repo, f.read())
         self.works()
+
+    def test_a_program_in_the_folder_it_is_started_from_is_not_used(self):
+        self.install()
+        for name in ('yt-dlp.py', 'ffmpeg.exe'):
+            open(os.path.join(self.tools, name), 'w').close()
+        self.works(cwd=self.tools)
 
     def test_everything_is_in_one_runtime_folder(self):
         self.install()

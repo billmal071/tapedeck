@@ -101,7 +101,7 @@ def downloads_folder():
             found = path.value
     elif sys.platform != 'darwin':
         try:
-            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True, timeout=5).stdout).removesuffix('\n')
+            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], stdin=subprocess.DEVNULL, capture_output=True, timeout=5).stdout).removesuffix('\n')
         except (OSError, subprocess.SubprocessError):
             pass
     home = os.path.expanduser('~')

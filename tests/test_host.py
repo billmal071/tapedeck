@@ -378,6 +378,7 @@ class UnitTest(unittest.TestCase):
                         mock.patch('subprocess.run', return_value=mock.Mock(stdout=os.fsencode(said + '\n'))) as run:
                     self.assertEqual(downloads_folder(), used)
                 self.assertEqual(run.call_args[0][0], ['xdg-user-dir', 'DOWNLOAD'])
+                self.assertEqual(run.call_args[1]['stdin'], subprocess.DEVNULL)  # ours is the line to Chrome
             for problem in (FileNotFoundError(), subprocess.TimeoutExpired('xdg-user-dir', 5)):
                 with mock.patch('xvs_host.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
                         mock.patch('subprocess.run', side_effect=problem):
