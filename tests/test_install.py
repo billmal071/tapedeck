@@ -57,9 +57,16 @@ def installed(home):
 
 
 class InstallTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        offline = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(offline.cleanup)
+        cls.offline = offline.name
+        program(os.path.join(cls.offline, 'curl'), '#!/bin/sh\nexit 6\n')
+
     def install(self, home, check=True, tools=None):
-        """Only what every Mac has is on PATH, after any stand-ins in `tools`."""
-        path = os.pathsep.join(([tools] if tools else []) + ['/usr/bin', '/bin', '/usr/sbin', '/sbin'])
+        """Only what every Mac has is on PATH, after any stand-ins in `tools`, and nothing reaches the internet."""
+        path = os.pathsep.join(([tools] if tools else []) + [self.offline, '/usr/bin', '/bin', '/usr/sbin', '/sbin'])
         return subprocess.run(['bash', INSTALLER], check=check, capture_output=True, text=True, timeout=60,
                               env={'HOME': home, 'PATH': path})
 
@@ -101,7 +108,7 @@ class InstallTest(unittest.TestCase):
         return done.stderr
 
     def test_waits_for_the_old_helper_to_finish(self):
-        with tempfile.TemporaryDirectory(suffix=' a+b [1] (x)') as home:
+        with tempfile.TemporaryDirectory(suffix=' José a+b [1] (x)') as home:
             self.put(home, 'Downloads', 'X Videos', 'a.mp4')
             self.put(home, *self.OLD_APP, 'xvs_host.py')
             helper = os.path.join(home, *self.OLD_APP, 'xvs_host.py')
@@ -169,9 +176,11 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(home, 'Downloads', 'Tape Deck')), ['b.mp4'])
             self.assertEqual(os.listdir(old_app), ['mine.txt'])
 
-    def network(self, tools, python=None):
+    def network(self, tools, flag=None):
         """A curl that hands out a stand-in Python, and a checksum tool that accepts it."""
         fake_python(os.path.join(tools, 'python'))
+        if flag:
+            program(os.path.join(tools, 'python', 'bin', f'python3.{flag}'), '')
         with tarfile.open(os.path.join(tools, 'python.tar.gz'), 'w:gz') as tar:
             tar.add(os.path.join(tools, 'python'), 'python')
         program(os.path.join(tools, 'curl'), f'#!/bin/sh\necho "$*" >> {tools}/asked\nwhile [ "$1" != -o ]; do shift; done\ncp {tools}/python.tar.gz "$2"\n')
@@ -240,12 +249,23 @@ class InstallTest(unittest.TestCase):
             self.assertIn('internet connection and free space', done.stderr)
             self.assertEqual(self.everything(home), before)
 
+    def test_a_damaged_copy_is_replaced_by_a_fresh_one(self):
+        for flag in ('fail', 'noxml'):
+            with self.subTest(flag), tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
+                self.network(tools)
+                installed(home)
+                program(current(home, 'python', 'bin', f'python3.{flag}'), '')
+                self.install(home, tools=tools)
+                self.assertEqual(len(self.lines(tools, 'asked')), 1)
+                self.assertFalse(os.path.exists(current(home, 'python', 'bin', f'python3.{flag}')))
+
     def test_a_copy_that_does_not_work_is_not_used(self):
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
             installed(home)
             program(current(home, 'python', 'bin', 'python3.noxml'), '')
+            self.network(tools, 'noxml')
             before = self.everything(home)
-            done = self.install(home, check=False)
+            done = self.install(home, check=False, tools=tools)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn('does not run on this computer', done.stderr)
             self.assertEqual(self.everything(home), before)
@@ -269,7 +289,7 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual(self.everything(home), before)
 
     def test_older_copies_are_cleared_away_unless_in_use(self):
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory(suffix=' José') as home:
             installed(home)
             app, hour_ago = os.path.join(home, APP), time.time() - 7200
             for name in ('runtime-3.12.0.old', 'runtime-3.12.0.busy', 'runtime-3.12.0.new'):
@@ -285,6 +305,63 @@ class InstallTest(unittest.TestCase):
             self.assertIn('runtime-3.12.0.busy', left)
             self.assertIn('runtime-3.12.0.new', left)
             self.assertIn(os.path.basename(current(home)), left)
+
+    def test_an_old_copy_that_cannot_be_deleted_does_not_stop_the_rest(self):
+        with tempfile.TemporaryDirectory() as home:
+            installed(home)
+            app, hour_ago = os.path.join(home, APP), time.time() - 7200
+            locked = os.path.join(app, 'runtime-3.12.0.a', 'locked')
+            self.put(locked, 'file'); self.put(app, 'runtime-3.12.0.b', 'file')
+            for name in ('runtime-3.12.0.a', 'runtime-3.12.0.b'):
+                os.utime(os.path.join(app, name), (hour_ago, hour_ago))
+            os.chmod(locked, 0o500)
+            try:
+                done = self.install(home, check=False)
+            finally:
+                os.chmod(locked, 0o700)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn('helper is ready', done.stdout)
+            self.assertNotIn('runtime-3.12.0.b', runtimes(home))
+
+    def registration(self, home):
+        chrome = 'Library/Application Support/Google/Chrome' if sys.platform == 'darwin' else '.config/google-chrome'
+        return os.path.join(home, chrome, 'NativeMessagingHosts', 'dev.godofshinobi.xvs.json')
+
+    def test_the_files_chrome_reads_are_swapped_whole(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.install_over(home)
+            self.put(home, APP, 'xvs_host.py')  # where the first version kept it
+            for path in (os.path.join(home, APP, 'run.sh'), self.registration(home)):
+                with open(path) as old:  # still the old file, if it was replaced and not written over
+                    before = old.read()
+                    self.install(home)
+                    old.seek(0)
+                    self.assertEqual(old.read(), before)
+                    self.assertNotEqual(os.fstat(old.fileno()).st_ino, os.stat(path).st_ino)
+            self.assertFalse(os.path.exists(os.path.join(home, APP, 'xvs_host.py')))
+
+    def test_stopping_just_after_the_switch_keeps_the_new_copy(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
+            installed(home)
+            program(os.path.join(tools, 'mv'), '#!/bin/sh\n/bin/mv "$@"\ncase "$*" in *run.sh*) kill -TERM $PPID ;; esac\n')
+            done = self.install(home, check=False, tools=tools)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertNotIn('Nothing was changed', done.stderr)
+            self.assertIn('again to finish', done.stderr)
+            self.assertFalse(current(home).endswith('.before'))
+            self.assertTrue(os.path.exists(current(home, 'xvs_host.py')))
+            self.install(home)
+            self.assertTrue(os.path.exists(self.registration(home)))
+
+    def test_tabs_on_an_older_and_a_newer_copy_take_turns(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.install_over(home)
+            with subprocess.Popen([os.path.join(home, APP, 'run.sh')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={'HOME': home}) as helper:
+                write_message(helper.stdin, {'type': 'download', 'items': [{'id': '1', 'url': 'https://x.com/a/status/1'}]})
+                while read_message(helper.stdout).get('state') not in ('failed', 'saved'):
+                    pass
+                helper.stdin.close()
+            self.assertEqual(os.listdir(os.path.join(home, APP, '.locks')), ['1.lock'])  # not in the copy's own folder
 
     def test_an_old_tab_opened_during_the_download_keeps_its_videos_in_place(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:

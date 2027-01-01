@@ -34,7 +34,10 @@ if [ -e "$videos" ] && [ ! -d "$videos" ]; then
   stop "Downloads/Tape Deck is a file, so videos cannot be saved there. Rename it, then run this again. Nothing was changed."
 fi
 # Moving the videos folder would break downloads the old helper still has running.
-old_tab_open() { case "$(ps -axwwo args=)" in *"$old_app/xvs_host.py"*) ;; *) return 1 ;; esac; }
+commands() {  # everything that is running, with accents in folder names as they are
+  if [ "$(uname -s)" = Darwin ]; then env -u LC_ALL LC_CTYPE=UTF-8 ps -axwwo args=; else LC_ALL=C.UTF-8 ps -axwwo args=; fi
+}
+old_tab_open() { case "$(commands)" in *"$old_app/xvs_host.py"*) ;; *) return 1 ;; esac; }
 if old_tab_open; then
   stop "Let any downloads finish, close the X Video Saver tab in Chrome, then run this again. Nothing was changed."
 fi
@@ -48,16 +51,19 @@ current="$(sed -n 's/^# runtime: //p' "$app/run.sh" 2>/dev/null | head -1)" || t
 mkdir -p "$app"
 runtime="$(mktemp -d "$app/runtime-$python_version.XXXXXX")"
 python="$runtime/python/bin/python3"
-discard() {  # unless Chrome already uses it
-  grep -qxF "# runtime: ${runtime##*/}" "$app/run.sh" 2>/dev/null || rm -rf "$runtime"
+switched() { grep -qxF "# runtime: ${runtime##*/}" "$app/run.sh" 2>/dev/null; }  # does Chrome use the new copy?
+discard() {
+  switched || rm -rf "$runtime"
   rmdir "$app" 2>/dev/null || true
 }
+stopped() {
+  if switched; then echo "Stopped. Run this again to finish." >&2; else echo "Stopped. Nothing was changed." >&2; fi
+  exit 130
+}
 trap discard EXIT
-trap 'echo "Stopped. Nothing was changed." >&2 || true; exit 130' INT HUP TERM
+trap stopped INT HUP TERM
 
-if [[ "$current" == "runtime-$python_version."* && "$current" != */* ]] && "$app/$current/python/bin/python3" -I -m pip --version >/dev/null 2>&1; then
-  cp -R "$app/$current/python" "$runtime/python" || stop "$no_download"
-else
+download_python() {
   echo "Downloading what Tape Deck needs (about 60 MB)."
   curl -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o "$runtime/python.tar.gz" \
     "https://github.com/astral-sh/python-build-standalone/releases/download/${python_version#*+}/cpython-${python_version/+/%2B}-$build-install_only_stripped.tar.gz" \
@@ -65,19 +71,30 @@ else
   matches "$sum" "$runtime/python.tar.gz" || stop "The download was not the file it should be, so it was not used. Run this again."
   tar -xzf "$runtime/python.tar.gz" -C "$runtime" || stop "$no_download"
   rm "$runtime/python.tar.gz"
+}
+
+add_tools() {  # the latest yt-dlp and ffmpeg. If they do not work, $problem says why.
+  echo "Getting the latest yt-dlp and ffmpeg. This can take a minute or two."
+  problem="$no_download"
+  PIP_CONFIG_FILE=/dev/null "$python" -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --only-binary :all: \
+    --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || return 1
+  problem="yt-dlp or ffmpeg does not run on this computer. Nothing was changed."
+  local ffmpeg
+  ffmpeg="$(env -u IMAGEIO_FFMPEG_EXE "$python" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())' 2>/dev/null)" || return 1
+  mkdir -p "$runtime/bin" && ln -sf "$ffmpeg" "$runtime/bin/ffmpeg" \
+    && printf '#!/bin/bash\nexec %q -I -m yt_dlp "$@"\n' "$python" > "$runtime/bin/yt-dlp" && chmod +x "$runtime/bin/yt-dlp" \
+    && "$runtime/bin/yt-dlp" --version >/dev/null && "$runtime/bin/ffmpeg" -version >/dev/null && "$python" -I -c 'import pyexpat'
+}
+
+reuse() {  # the Python of the copy in use, if it still works
+  [[ "$current" == "runtime-$python_version."* && "$current" != */* ]] && "$app/$current/python/bin/python3" -I -m pip --version >/dev/null 2>&1 \
+    && cp -R "$app/$current/python" "$runtime/python" && add_tools
+}
+if ! reuse; then
+  rm -rf "$runtime/python" "$runtime/bin"
+  download_python
+  add_tools || stop "$problem"
 fi
-
-echo "Getting the latest yt-dlp and ffmpeg. This can take a minute or two."
-PIP_CONFIG_FILE=/dev/null "$python" -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --only-binary :all: \
-  --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || stop "$no_download"
-ffmpeg="$(env -u IMAGEIO_FFMPEG_EXE "$python" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
-
-mkdir "$runtime/bin"
-printf '#!/bin/bash\nexec %q -I -m yt_dlp "$@"\n' "$python" > "$runtime/bin/yt-dlp"
-chmod +x "$runtime/bin/yt-dlp"
-ln -s "$ffmpeg" "$runtime/bin/ffmpeg"
-"$runtime/bin/yt-dlp" --version >/dev/null && "$runtime/bin/ffmpeg" -version >/dev/null && "$python" -I -c 'import pyexpat' \
-  || stop "yt-dlp or ffmpeg does not run on this computer. Nothing was changed."
 
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
 cp "$here/xvs_host.py" "$runtime/xvs_host.py"
@@ -85,8 +102,9 @@ printf '#!/bin/bash\n# runtime: %s\nexport PATH=%q TAPE_DECK=%q\nexec %q -I %q\n
   "${runtime##*/}" "$runtime/bin:/usr/bin:/bin" "$app" "$python" "$runtime/xvs_host.py" > "$runtime/run.sh"
 chmod +x "$runtime/run.sh"
 
+registration=dev.godofshinobi.xvs.json
 mkdir -p "$chrome/NativeMessagingHosts"
-"$python" -I - "$here" "$chrome/NativeMessagingHosts/dev.godofshinobi.xvs.json" "$app/run.sh" <<'PY'
+"$python" -I - "$here" "$runtime/$registration" "$app/run.sh" <<'PY'
 import base64, hashlib, json, sys
 here, target, run = sys.argv[1:]
 with open(here + '/../extension/manifest.json') as f:
@@ -98,14 +116,15 @@ with open(target, 'w') as f:
 PY
 
 mv -f "$runtime/run.sh" "$app/run.sh"  # the switch
+mv -f "$runtime/$registration" "$chrome/NativeMessagingHosts/$registration"
 trap - EXIT INT HUP TERM
 rm -f "$app/xvs_host.py"  # where the first version kept it
 
 # An open tab may still use an older copy, and another installer may be making a new one.
-in_use="$(ps -axwwo args=)"
+in_use="$(commands)"
 for other in "$app"/runtime-*; do
   if [ "$other" != "$runtime" ] && [ -n "$(find "$other" -maxdepth 0 -mmin +60)" ] && [[ "$in_use" != *"$other/"* ]]; then
-    rm -rf "$other"
+    rm -rf "$other" || true
   fi
 done
 
@@ -116,7 +135,7 @@ else
   if [ -d "$old_videos" ] && [ ! -e "$videos" ]; then
     if mv "$old_videos" "$videos"; then
       echo "Your saved videos are now in Downloads/Tape Deck (it was Downloads/X Videos)."
-    else
+    elif [ -d "$old_videos" ]; then
       echo "Could not move your saved videos. They are still in Downloads/X Videos. New ones go to Downloads/Tape Deck." >&2
     fi
   elif [ -d "$old_videos" ]; then
