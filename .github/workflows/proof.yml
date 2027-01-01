@@ -1,0 +1,38 @@
+name: Temporary proof
+on:
+  push:
+    branches: [feat/windows-linux]
+permissions:
+  contents: read
+jobs:
+  broken-on-purpose:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.13' }
+      - run: python -X utf8 tests/explorer_probe.py
+        continue-on-error: true
+      - run: python -X utf8 tests/mutations.py
+  arm:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.13' }
+      - run: python -m unittest -v tests.real_install
+  new-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash -euc '
+            apt-get -qq update >/dev/null; apt-get -qq install -y wget ca-certificates >/dev/null
+            command -v curl python3 && exit 1
+            useradd -m person; mkdir -p /home/person/.config/chromium; chown -R person /home/person
+            su person -c "bash /repo/helper/install.sh"
+            find /home/person/.config -name "*.json"
+            printf "\x10\x00\x00\x00{\"type\": \"ping\"}" | su person -c /home/person/.local/share/tape-deck/run.sh | tail -c +5'
