@@ -99,11 +99,16 @@ class InChromeTest(unittest.TestCase):
 
     def test_the_page_picks_the_right_system_copies_the_line_and_fits_the_demo(self):
         system = {'darwin': 'mac', 'win32': 'windows'}.get(sys.platform, 'linux')
-        self.run_page('index.html', """
+        line = 'irm https://tapedeck.godofshinobi.dev/install.ps1 | iex' if windows.WINDOWS else 'curl -fsSL https://tapedeck.godofshinobi.dev/install.sh | bash'
+        self.run_page('index.html', f'const line = {line!r};' + """
             ok('system', await until(() => $('%s').checked));
             ok('the demo fits', await until(() => parseInt($('demo').style.height) > 300));
-            const button = document.querySelector('.line button'); ok('there to press', !button.hidden); button.click();
-            ok('copied: ' + button.textContent, await until(() => /Copied|Selected/.test(button.textContent)));
+            let copied, allowed = true; // the real clipboard does not keep up with this clock
+            Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { if (!allowed) throw 1; copied = text; } } });
+            const button = [...document.querySelectorAll('.line button')].find((b) => b.offsetParent); ok('there to press', button); button.click();
+            ok('says so', await until(() => button.textContent === 'Copied')); ok('copied the line', copied === line);
+            allowed = false; await until(() => button.textContent === 'Copy'); button.click();
+            ok('or selects it', await until(() => button.textContent === 'Selected')); ok('selected', String(getSelection()).includes(line));
             ok('invites', !$('try').querySelector('[hidden]'));""" % system)
 
     def test_nothing_is_offered_that_needs_javascript_when_there_is_none(self):
