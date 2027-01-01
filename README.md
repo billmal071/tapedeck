@@ -2,6 +2,8 @@
 
 Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
 
+The easy way to get it, with a demo to try first: https://tapedeck.godofshinobi.dev
+
 ## Install (once)
 For Mac (and Linux, not tried yet), with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder.
 1. On GitHub press **Code**, then **Download ZIP**, and double-click the file. Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
@@ -30,3 +32,6 @@ Posts on X, videos on TikTok (short links too), and posts and reels on Instagram
 
 ## Notifications
 Chrome shows one when a batch finishes. If none appears, allow notifications for Chrome in macOS System Settings.
+
+## Licence
+MIT. The fonts on the website have their own licences, in `site/public/fonts`.
