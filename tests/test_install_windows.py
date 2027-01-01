@@ -56,16 +56,23 @@ def exe(path, code):
 
 
 # Stands in for the Python the installer downloads, so that these tests stay off the network.
+# A file beside it tells it to fail, to hang, to be broken or to lack XML.
 FAKE_PYTHON = r'''
-import os, subprocess, sys
+import os, subprocess, sys, time
 here, said = os.path.dirname(os.path.abspath(sys.argv[0])), ' '.join(sys.argv[1:])
 told = lambda what: os.path.exists(os.path.join(here, what))
-if '-m pip' in said:
+if '-m pip --version' in said:
+    sys.exit(told('broken'))
+elif '-m pip' in said:
     with open(os.path.join(here, 'pip.log'), 'a') as f:
         f.write(said + ' settings=' + os.environ.get('PIP_CONFIG_FILE', '') + '\n')
-    sys.exit('ERROR: No space left on device' if told('pip.fail') else 0)
+    if told('hang'):
+        open(os.path.join(here, 'hanging'), 'w').close(); time.sleep(20)
+    sys.exit('ERROR: No space left on device' if told('fail') else 0)
 elif 'yt-dlp.py' in said and '--version' in said:
-    sys.exit(told('yt-dlp.fail') or print('2026.12.12'))
+    print('2026.12.12')
+elif 'pyexpat' in said:
+    sys.exit(told('noxml'))
 else:
     sys.exit(subprocess.call([sys.executable, *sys.argv[1:]]))
 '''
@@ -148,7 +155,11 @@ target = sys.argv[sys.argv.index('-o') + 1]
         return done.stderr
 
     def files(self):
-        return sorted(os.path.relpath(os.path.join(d, n), self.home) for d, _, names in os.walk(self.home) for n in names)
+        return sorted(os.path.relpath(os.path.join(d, n), self.app) for d, _, names in os.walk(self.app) for n in names)
+
+    def nothing_was_made(self):
+        # PowerShell keeps a folder of its own there.
+        self.assertEqual([n for n in os.listdir(self.home) if n != 'Microsoft'], [])
 
     def runtimes(self):
         return sorted(n for n in os.listdir(self.app) if n.startswith('runtime-'))
@@ -157,12 +168,16 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(os.path.join(self.app, 'run.bat'), encoding='ascii') as f:
             return os.path.join(self.app, re.fullmatch(r'rem runtime: (.+)', f.read().splitlines()[1])[1])
 
+    def tell(self, what):
+        open(os.path.join(self.current(), 'python', what), 'w').close()
+
     def host(self):
         with open(registered(), encoding='utf-8') as f:
             return json.load(f)
 
     def start(self):
-        running = subprocess.Popen(as_chrome_starts_it(self.host()), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={'SystemRoot': SYSTEM})
+        running = subprocess.Popen(as_chrome_starts_it(self.host()), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env={'SystemRoot': SYSTEM, 'XVS_DIR': os.path.join(self.home, 'videos')})
         for stream in (running.stdin, running.stdout, running.stderr):
             self.addCleanup(stream.close)
         return running
@@ -225,6 +240,16 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.stop(running)
         self.works()
 
+    def test_two_copies_take_turns_with_one_post(self):
+        self.install()
+        running = self.start()
+        write_message(running.stdin, {'type': 'download', 'items': [{'id': '1', 'url': 'https://x.com/a/status/1'}]})
+        while read_message(running.stdout)['state'] in ('queued', 'downloading'):
+            pass
+        self.stop(running)
+        self.assertEqual(os.listdir(os.path.join(self.app, '.locks')), ['1.lock'])
+        self.assertNotIn('.locks', os.listdir(self.current()))
+
     def test_only_old_runtimes_that_nothing_uses_are_cleared_away(self):
         self.install()
         old, used, new = (os.path.join(self.app, n) for n in ('runtime-3.12.0.old', 'runtime-3.12.0.used', 'runtime-3.12.0.new'))
@@ -247,12 +272,12 @@ target = sys.argv[sys.argv.index('-o') + 1]
 
     def test_an_old_kind_of_computer_is_told_so(self):
         self.assertIn('64-bit', self.refused(PROCESSOR_ARCHITECTURE='x86'))
-        self.assertEqual(os.listdir(self.home), [])
+        self.nothing_was_made()
 
     def test_a_download_that_was_tampered_with_is_refused(self):
         self.curl("open(target, 'w').write('junk')")
         self.assertIn('not the file it should be', self.refused())
-        self.assertEqual(os.listdir(self.home), [])
+        self.nothing_was_made()
         self.assertIsNone(registered())
 
     def test_no_internet_leaves_an_earlier_install_working(self):
@@ -266,7 +291,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
 
     def test_a_failed_update_says_so_and_leaves_the_install_working(self):
         self.install()
-        open(os.path.join(self.current(), 'python', 'pip.fail'), 'w').close()
+        self.tell('fail')
         before = self.files()
         said = self.refused()
         self.assertIn('ERROR: No space left on device', said)
@@ -276,10 +301,11 @@ target = sys.argv[sys.argv.index('-o') + 1]
 
     def test_an_update_that_does_not_run_is_not_used(self):
         self.install()
-        open(os.path.join(self.current(), 'python', 'yt-dlp.fail'), 'w').close()
+        self.tell('noxml')
         before = self.files()
         self.assertIn('does not run on this computer', self.refused())
         self.assertEqual(self.files(), before)
+        self.works()
 
     def test_a_damaged_python_is_downloaded_again(self):
         self.install()
@@ -288,23 +314,24 @@ target = sys.argv[sys.argv.index('-o') + 1]
                 f.write(damage)
             self.install()
             self.works()
-        self.assertEqual(len(self.asked()), 3)
+        self.tell('broken')
+        self.install()
+        self.assertEqual(len(self.asked()), 4)
 
     def test_stopping_it_by_hand_cleans_up_and_does_not_blame_the_internet(self):
         self.install()
+        self.tell('hang')
         before = self.files()
-        self.change(re.escape(python_version('install.ps1')), '3.13.99+20270101')
-        self.curl('time.sleep(30)')
         with subprocess.Popen(**self.command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_CONSOLE) as running:
             for _ in range(200):
-                if len(self.asked()) == 2:
+                if any(n.endswith('hanging') for n in self.files()):
                     break
                 time.sleep(0.1)
             press = ('import ctypes, sys; k = ctypes.windll.kernel32; k.FreeConsole(); k.AttachConsole(int(sys.argv[1])); '
                      'k.SetConsoleCtrlHandler(None, True); sys.exit(not k.GenerateConsoleCtrlEvent(0, 0))')
             subprocess.run([sys.executable, '-c', press, str(running.pid)], check=True, timeout=20)
-            out, said = running.communicate(timeout=20)
-        self.assertNotEqual(running.returncode, 0)
+            said = running.communicate(timeout=20)[1]
+        self.assertIn('Stopped. Nothing was changed.', said)
         self.assertNotIn('internet', said)
         self.assertEqual(self.files(), before)
         self.works()
@@ -316,7 +343,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         open(path, 'x').close()
         self.addCleanup(os.remove, path)
         self.assertIn('Tape Deck is a file', self.refused())
-        self.assertEqual(os.listdir(self.home), [])
+        self.nothing_was_made()
 
 
 if __name__ == '__main__':

@@ -5,6 +5,8 @@ const KINDS = [
     (user, id) => [id, `https://x.com/${user.replace(/\/web$/i, '')}/status/${id}`]],
   [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(@[\w.-]*)\/video\/(\d+)/gi,
     (user, id) => [`tiktok:${id}`, `https://www.tiktok.com/${user}/video/${id}`]],
+  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(?:v|embed(?:\/v\d)?)\/(\d+)/gi,
+    (id) => [`tiktok:${id}`, `https://www.tiktok.com/@/video/${id}`]],
   [/https?:\/\/(vm|vt)\.tiktok\.com\/(\w+)/gi,
     (host, code) => [`tiktok:${code}`, `https://${host.toLowerCase()}.tiktok.com/${code}`]],
   [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/t\/(\w+)/gi,

@@ -3,20 +3,20 @@
 Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
 
 ## Install (once)
-For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along (about 70 MB), in Tape Deck's own folder. You do not need to be an administrator.
-1. Run the Tape Deck installer from this folder:
-   - **Mac and Linux:** open Terminal here and run `bash helper/install.sh`.
-   - **Windows:** open this folder in File Explorer, type `powershell` in the address bar and press Enter. Then run `powershell -ExecutionPolicy Bypass -File helper\install.ps1`.
-2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
+For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder. You do not need to be an administrator.
+1. On GitHub press **Code**, then **Download ZIP**, and double-click the file (on Windows, right-click it and choose **Extract All**). Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
+2. Run the Tape Deck installer. It downloads about 70 MB.
+   - **Mac:** open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return.
+   - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter.
+   - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first.
+3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
-On Linux, Chromium works too if it has been opened once before you run the installer.
+To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If an update fails or you stop it, the version you had keeps working.
 
-To update, get the new code, run the installer again and reload Tape Deck in `chrome://extensions`.
-
-To remove it, take it out of `chrome://extensions` and delete its folder. Your videos stay in Downloads.
-- Mac: `~/Library/Application Support/Tape Deck`
-- Windows: `%LOCALAPPDATA%\Tape Deck`
-- Linux: `~/.local/share/tape-deck`
+To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's. Your videos stay in Downloads.
+- **Mac:** in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck`.
+- **Windows:** paste `%LOCALAPPDATA%` in the address bar of File Explorer and delete the `Tape Deck` folder there.
+- **Linux:** `~/.local/share/tape-deck`.
 
 ## Use
 Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Tape Deck` in your Downloads folder. Keep the tab open until they finish.

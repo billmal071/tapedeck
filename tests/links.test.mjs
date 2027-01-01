@@ -65,6 +65,11 @@ test('says whose post a link is, as far as the link tells', () => {
   assert.equal(who('https://www.instagram.com/reel/A'), 'Instagram reel');
   assert.equal(who('https://www.instagram.com/p/A'), 'Instagram post');
 });
+test('reads the other addresses TikTok uses for a video', () => {
+  for (const link of ['https://m.tiktok.com/v/77.html?x=1', 'https://www.tiktok.com/embed/v2/77', 'https://www.tiktok.com/embed/77']) {
+    assert.deepEqual(parseLinks(link), [{ id: 'tiktok:77', url: 'https://www.tiktok.com/@/video/77' }], link);
+  }
+});
 test('reads the TikTok links that leave out the name', () => {
   assert.deepEqual(parseLinks('https://www.tiktok.com/@/video/77'), [{ id: 'tiktok:77', url: 'https://www.tiktok.com/@/video/77' }]);
   assert.equal(whose('https://www.tiktok.com/@/video/77'), 'TikTok video');

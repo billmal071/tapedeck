@@ -1,5 +1,5 @@
 # Sets up Tape Deck's helper. Everything it needs goes in its own folder, and Chrome is told where that is.
-# Run it again to update.
+# Run it again to update: a new copy is made beside the old one, and Chrome moves to it once it works.
 $ErrorActionPreference = 'Stop'
 
 # A Python that runs from any folder: https://github.com/astral-sh/python-build-standalone
@@ -8,11 +8,15 @@ $app = "$env:LOCALAPPDATA\Tape Deck"
 $run = "$app\run.bat"
 $pip_settings = $env:PIP_CONFIG_FILE
 $new = $null
-$switched = $false
 $failed = $false
+$no_download = 'Could not get what Tape Deck needs. Check your internet connection and free space, then run this again. Nothing was changed.'
 
 function Get-Sha256([byte[]] $bytes) {
     -join ([Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+}
+
+function Get-Current {
+    if (Test-Path -LiteralPath $run) { @(Get-Content -LiteralPath $run -TotalCount 2)[1] -replace '^rem runtime: ' } else { '' }
 }
 
 function Test-Program($program, $arguments) {
@@ -32,8 +36,7 @@ try {
         throw 'Downloads\Tape Deck is a file, so videos cannot be saved there. Rename it, then run this again. Nothing was changed.'
     }
 
-    $current = ''
-    if (Test-Path -LiteralPath $run) { $current = @(Get-Content -LiteralPath $run -TotalCount 2)[1] -replace '^rem runtime: ' }
+    $current = Get-Current
     $new = "runtime-$python_version." + [IO.Path]::GetRandomFileName().Substring(0, 8)
     $runtime = "$app\$new"
     $python = "$runtime\python\python.exe"
@@ -41,27 +44,27 @@ try {
     # Windows' own curl and tar can trip over names in other alphabets, so give them none.
     Set-Location -LiteralPath $runtime
 
-    if ($current.StartsWith("runtime-$python_version.") -and (Test-Program "$app\$current\python\python.exe" @('-I', '-c', 'pass'))) {
+    if ($current -like "runtime-$python_version.*" -and $current -notmatch '[\\/]' -and (Test-Program "$app\$current\python\python.exe" @('-I', '-m', 'pip', '--version'))) {
         Copy-Item -LiteralPath "$app\$current\python" -Destination $runtime -Recurse
     } else {
         Write-Host 'Downloading what Tape Deck needs (about 70 MB).'
         $tag = $python_version.Split('+')[1]
         & curl.exe -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o python.tar.gz `
             "https://github.com/astral-sh/python-build-standalone/releases/download/$tag/cpython-$($python_version.Replace('+', '%2B'))-$build-install_only_stripped.tar.gz"
-        if ($LASTEXITCODE) { throw 'Could not download what Tape Deck needs. Check your internet connection, then run this again.' }
+        if ($LASTEXITCODE) { throw $no_download }
         if ((Get-Sha256 ([IO.File]::ReadAllBytes("$runtime\python.tar.gz"))) -ne $sum) {
             throw 'The download was not the file it should be, so it was not used. Run this again.'
         }
         & "$env:SystemRoot\System32\tar.exe" -xzf python.tar.gz
-        if ($LASTEXITCODE) { throw 'Could not unpack the download. Check that there is free space, then run this again.' }
+        if ($LASTEXITCODE) { throw $no_download }
         Remove-Item -LiteralPath "$runtime\python.tar.gz"
     }
 
     Write-Host 'Getting the latest yt-dlp and ffmpeg. This can take a minute or two.'
     $env:PIP_CONFIG_FILE = 'nul'
-    & $python -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --only-binary ':all:' `
+    & $python -I -m pip install --isolated --quiet --disable-pip-version-check --no-input --no-cache-dir --no-warn-script-location --only-binary ':all:' `
         --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg
-    if ($LASTEXITCODE) { throw 'Could not get yt-dlp and ffmpeg. Check your internet connection and free space, then run this again.' }
+    if ($LASTEXITCODE) { throw $no_download }
 
     [IO.File]::WriteAllText("$runtime\bin\yt-dlp.py", "import yt_dlp`r`nyt_dlp.main()`r`n")
     Get-ChildItem -LiteralPath "$runtime\python\Lib\site-packages\imageio_ffmpeg\binaries" -Filter 'ffmpeg*.exe' | Select-Object -First 1 |
@@ -69,7 +72,7 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot\xvs_host.py" -Destination $runtime
     if (-not ((Test-Program $python @('-I', "$runtime\bin\yt-dlp.py", '--version')) -and (Test-Program "$runtime\bin\ffmpeg.exe" @('-version')) -and
               (Test-Program $python @('-I', '-c', 'import pyexpat')))) {
-        throw 'yt-dlp or ffmpeg does not run on this computer.'
+        throw 'yt-dlp or ffmpeg does not run on this computer. Nothing was changed.'
     }
 
     $key = [Convert]::FromBase64String((Get-Content -Raw -LiteralPath "$PSScriptRoot\..\extension\manifest.json" | ConvertFrom-Json).key)
@@ -85,15 +88,15 @@ try {
         '@echo off'
         "rem runtime: $new"
         "set ""PATH=%~dp0$new\bin;%SystemRoot%\System32;%SystemRoot%"""
+        'set "TAPE_DECK=%~dp0"'
         """%~dp0$new\python\python.exe"" -I ""%~dp0$new\xvs_host.py"" & exit"
         '') -join "`r`n"))
     if (Test-Path -LiteralPath $run) { [IO.File]::Replace("$run.new", $run, [NullString]::Value) } else { [IO.File]::Move("$run.new", $run) }
-    $switched = $true
 
     try {
         $running = (Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }) -join "`n"
         Get-ChildItem -LiteralPath $app -Directory -Filter 'runtime-*' |
-            Where-Object { $_.Name -ne $new -and $_.LastWriteTime -lt (Get-Date).AddHours(-1) -and -not $running.Contains($_.Name) } |
+            Where-Object { $_.Name -ne $new -and $_.LastWriteTime -lt (Get-Date).AddHours(-1) -and -not $running.Contains("\$($_.Name)\") } |
             Remove-Item -Recurse -Force
     } catch { }  # left for next time
 
@@ -106,7 +109,8 @@ try {
 } finally {
     $env:PIP_CONFIG_FILE = $pip_settings
     Pop-Location
-    if ($new -and -not $switched) {
+    if ($new -and (Get-Current) -ne $new) {
+        if (-not $failed) { [Console]::Error.WriteLine('Stopped. Nothing was changed.') }
         Remove-Item -LiteralPath "$app\$new" -Recurse -Force -ErrorAction SilentlyContinue
         if (-not (Get-ChildItem -LiteralPath $app -Force)) { Remove-Item -LiteralPath $app }
     }

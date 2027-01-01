@@ -69,7 +69,7 @@ class RealInstallTest(unittest.TestCase):
     def test_the_registered_helper_has_all_it_needs(self):
         command = windows.as_chrome_starts_it(self.host) if WINDOWS else [self.host['path']]
         ready, = self.talk(command, {'type': 'ping'}, env={k: os.environ[k] for k in ('SystemRoot', 'HOME') if k in os.environ})
-        print(ready)
+        print(ascii(ready))
         self.assertEqual((ready['type'], ready['version'], ready['ffmpeg']), ('ready', VERSION, True))
         self.assertTrue(ready['ytdlp'].startswith(self.runtime), ready)
 
@@ -103,7 +103,7 @@ class RealInstallTest(unittest.TestCase):
         node = shutil.which('node')
         self.assertTrue(node, 'needs Node')
         done = subprocess.run([node, os.path.join(ROOT, 'tests', 'real_chrome.mjs'), self.registration], capture_output=True, encoding='utf-8', timeout=90)
-        print(done.stdout.strip(), done.stderr.strip())
+        print(ascii(done.stdout), ascii(done.stderr))
         self.assertEqual(done.returncode, 0, done.stderr)
         ready = json.loads(done.stdout)
         self.assertEqual((ready.get('version'), ready.get('ffmpeg')), (VERSION, True), ready)
