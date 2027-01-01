@@ -28,6 +28,15 @@ class Server(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+# One black second. The ffmpeg for Windows on ARM can copy VP9 but not make it.
+SILENT_VP9 = '''
+GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAG7EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEiTbuMU6uEHFO7a1OsggGl7A
+EAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRM
+YXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua9euAQAAAAAAAE7XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhDuaygDgkLCBELqBEJqBAlWwhFW5gQFV7oEA7AEAAAAAAAACAA
+ASVMNn1HNz0WPAi2PFiAAAAAAAAAABZ8icRaOHRU5DT0RFUkSHj0xhdmMgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnWl54EAo6CBAACAgkmDQgAA8AD2
+ADgkHBhKAAAwYAAAEL///UiMABxTu2uRu4+zgQC3iveBAfGCAXvwgQM='''
+
+
 class RealInstallTest(unittest.TestCase):
     said = ''
 
@@ -107,7 +116,8 @@ class RealInstallTest(unittest.TestCase):
     def test_youtube_videos_without_sound_are_mp4_files_with_names_that_fit(self):
         site, address = self.serve()
         ffmpeg = os.path.join(self.runtime, 'bin', 'ffmpeg')
-        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=320x240:rate=10', '-c:v', 'libvpx-vp9', 'silent.webm'], cwd=site, check=True)
+        with open(os.path.join(site, 'silent.webm'), 'wb') as f:
+            f.write(base64.b64decode(SILENT_VP9))
         formats = [{'format_id': name, 'url': address + 'silent.webm', 'ext': 'webm', 'vcodec': 'vp9', 'acodec': 'none', 'height': height}
                    for name, height in (('248', 1080), ('248-sr', 2160))]
         python = os.path.join(self.runtime, 'python', 'python.exe' if WINDOWS else 'bin/python3')
