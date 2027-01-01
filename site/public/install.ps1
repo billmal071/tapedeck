@@ -32,7 +32,6 @@
         if (Test-Path -LiteralPath $folder) { [IO.Directory]::Move($folder, "$work\old") }
         [IO.Directory]::Move("$work\extension", $folder)
         $done = $true
-        Start-Process explorer.exe -ArgumentList "/select,`"$folder`""
     } catch {
         Write-Host $_.Exception.Message -ForegroundColor Red
     } finally {
@@ -40,4 +39,6 @@
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
         $global:LASTEXITCODE = [int](-not $done)
     }
+    # Not from the temporary folder: Windows would then keep that folder for as long as Explorer is open.
+    if ($done) { Start-Process explorer.exe -ArgumentList "/select,`"$folder`"" -WorkingDirectory $env:USERPROFILE }
 }

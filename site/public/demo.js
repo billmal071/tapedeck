@@ -64,7 +64,7 @@
       }),
     },
     storage: { local: { get: (keys, done) => setTimeout(() => done(stored)), set: (more) => Object.assign(stored, more) } },
-    permissions: { contains: async () => false, request: async () => true, remove: async () => true },
+    permissions: { contains: async () => false, request: async () => true, remove: async () => true, onRemoved: { addListener() {} } },
     cookies: { getAll: async () => [] },
     notifications: { create() {} },
   };
