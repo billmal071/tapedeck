@@ -67,11 +67,11 @@ class InstallTest(unittest.TestCase):
         cls.offline = offline.name
         program(os.path.join(cls.offline, 'curl'), '#!/bin/sh\nexit 6\n')
 
-    def install(self, home, check=True, tools=None):
+    def install(self, home, check=True, tools=None, **env):
         """Only what every Mac has is on PATH, after any stand-ins in `tools`, and nothing reaches the internet."""
         path = os.pathsep.join(([tools] if tools else []) + [self.offline, '/usr/bin', '/bin', '/usr/sbin', '/sbin'])
         return subprocess.run(['bash', INSTALLER], check=check, capture_output=True, text=True, timeout=60,
-                              env={'HOME': home, 'PATH': path})
+                              env={'HOME': home, 'PATH': path, **env})
 
     def test_registers_a_helper_chrome_can_start(self):
         with tempfile.TemporaryDirectory() as home:
@@ -236,12 +236,14 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(self.everything(home), before)
 
     def test_a_computer_where_deno_does_not_run_is_told_about_youtube(self):
-        for name, deno in (('refuses', 'echo "needs a newer Mac" >&2; exit 1'), ('crashes', 'kill -ILL $$'), ('missing', None)):
+        for name, deno in (('refuses', 'echo "needs a newer Mac" >&2; exit 1'), ('crashes', 'kill -ILL $$'), ('hangs', 'exec sleep 20'), ('missing', None)):
             with self.subTest(name), tempfile.TemporaryDirectory() as home:
-                self.assertNotIn('YouTube', self.install_over(home))
+                said = self.install_over(home)
+                self.assertIn('helper is ready', said)
+                self.assertNotIn('YouTube', said)
                 path = current(home, 'python', 'bin', 'deno')
                 program(path, f'#!/bin/sh\n{deno}\n') if deno else os.remove(path)
-                done = self.install(home)
+                done = self.install(home, TAPEDECK_DENO_SECONDS='1' if name == 'hangs' else '')
                 self.assertEqual([x for x in done.stdout.splitlines() if 'YouTube' in x], ['Note: YouTube may not work on this computer. Everything else does.'])
                 self.assertIn('helper is ready', done.stdout)
                 self.assertEqual(done.stderr, '')

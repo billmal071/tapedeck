@@ -106,7 +106,8 @@ if ! reuse; then
   download_python
   add_tools || stop "$problem"
 fi
-{ "$runtime/python/bin/deno" --version; } >/dev/null 2>&1 || echo "Note: YouTube may not work on this computer. Everything else does."
+check='import subprocess, sys; sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode != 0)'
+"$python" -I -c "$check" "${TAPEDECK_DENO_SECONDS:-30}" "$runtime/python/bin/deno" --version >/dev/null 2>&1 || echo "Note: YouTube may not work on this computer. Everything else does."
 
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
 cp "$here/tapedeck.py" "$runtime/tapedeck.py"
