@@ -20,7 +20,7 @@ SITES = [
      'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s', ('instagram.com',)),
     # No login: YouTube can ban an account that yt-dlp uses.
     ('youtube:', re.compile(r'https://www\.youtube\.com/watch\?v=([\w-]{11})', re.A),
-     'youtube', '%(channel,uploader|YouTube).40B - %(title).80B [%(id)s]', ()),
+     'youtube', '%(channel|YouTube).40B - %(title|video).80B [%(id)s]', ()),
 ]
 USUAL = 'res:1080,vcodec:h264,acodec:aac'  # for YouTube: sharp, and plays nearly everywhere. Its best can be 8K, in newer formats.
 NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has several videos
@@ -177,8 +177,13 @@ def build_args(url, out_dir, login=None, best=False):
     _, extractors, template, _ = find_site(url)
     wanted, extra = 'bv*+ba/b', []
     if from_youtube(url):
-        wanted = 'bv*[format_id!*=-sr]+ba/b'  # not the versions that AI made larger
-        extra = ['--parse-metadata', 'title:%(description)s']  # people know a video there by its title
+        wanted = 'bv*[format_id!*=-sr]+ba/b[format_id!*=-sr]'  # not the versions that AI made larger
+        extra = ['--remux-video', 'mp4',
+                 '--parse-metadata', 'title:%(description)s',  # people know a video there by its title
+                 # For the file name: yt-dlp cuts it to size, then swaps these for look-alikes of 3 bytes. A dot in front would hide it.
+                 '--parse-metadata', '%(channel,uploader|)s:%(channel)s',
+                 '--replace-in-metadata', 'channel,title', r'[\s"*:<>?|/\\]+', ' ',
+                 '--replace-in-metadata', 'channel,title', r'^[\s.]+|\s+$', '']
         if best:
             template = template.replace('[%(id)s]', '[%(id)s] best')  # so yt-dlp does not take the usual one for it
         else:

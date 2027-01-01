@@ -296,16 +296,18 @@ class UnitTest(unittest.TestCase):
         for a in (usual, best):
             self.assertEqual(a[a.index('--use-extractors') + 1], 'youtube')  # not youtube:tab: a whole channel
             self.assertEqual(a[a.index('--parse-metadata') + 1], 'title:%(description)s')
-            self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '-f'], ['bv*[format_id!*=-sr]+ba/b'])  # not what AI made larger
+            self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '-f'], ['bv*[format_id!*=-sr]+ba/b[format_id!*=-sr]'])  # not what AI made larger
+            self.assertEqual(a[a.index('--remux-video') + 1], 'mp4')  # a silent one can come as .webm, which Watch refuses
             self.assertEqual(a[-2:], ['--', self.YOUTUBE])
         self.assertEqual(usual[usual.index('-S') + 1], 'res:1080,vcodec:h264,acodec:aac')
         self.assertNotIn('-S', best)
         names = [a[a.index('-o') + 1] for a in (usual, best)]
-        self.assertEqual(names[0], '%(channel,uploader|YouTube).40B - %(title).80B [%(id)s]%(playlist_index& #{}|)s.%(ext)s')
+        self.assertEqual(names[0], '%(channel|YouTube).40B - %(title|video).80B [%(id)s]%(playlist_index& #{}|)s.%(ext)s')
         self.assertNotEqual(*names)  # or yt-dlp would take one for the other
         for url in ('https://x.com/a/status/1', 'https://vm.tiktok.com/ZMabc', 'https://www.instagram.com/p/A'):
             self.assertEqual(build_args(url, '/tmp/o', best=True), build_args(url, '/tmp/o'))
-            self.assertNotIn('-S', build_args(url, '/tmp/o'))
+            for option in ('-S', '--remux-video', '--replace-in-metadata'):
+                self.assertNotIn(option, build_args(url, '/tmp/o'))
 
     def test_the_two_qualities_of_a_video_are_kept_apart(self):
         made = []

@@ -7,7 +7,7 @@ import base64, functools, http.server, json, os, re, shutil, subprocess, sys, te
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path[:0] = [ROOT, os.path.join(ROOT, 'helper')]
 from tests import test_install_windows as windows  # noqa: E402
-from tapedeck import VERSION, read_message, write_message  # noqa: E402
+from tapedeck import VERSION, build_args, read_message, write_message  # noqa: E402
 
 WINDOWS = os.name == 'nt'
 NAME = 'Café 日本 🎬'
@@ -87,19 +87,58 @@ class RealInstallTest(unittest.TestCase):
         self.assertRegex(said, r'JS runtimes: deno-\d')
         self.assertRegex(said, r'yt_dlp_ejs-\d')
 
+    def serve(self):
+        """A new folder, and the address where its files can be fetched."""
+        site = tempfile.mkdtemp(dir=self.home)
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Server, directory=site))
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return site, f'http://127.0.0.1:{server.server_port}/'
+
+    def test_youtube_videos_without_sound_are_mp4_files_with_names_that_fit(self):
+        site, address = self.serve()
+        ffmpeg = os.path.join(self.runtime, 'bin', 'ffmpeg')
+        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=320x240:rate=10', '-c:v', 'libvpx-vp9', 'silent.webm'], cwd=site, check=True)
+        formats = [{'format_id': name, 'url': address + 'silent.webm', 'ext': 'webm', 'vcodec': 'vp9', 'acodec': 'none', 'height': height}
+                   for name, height in (('248', 1080), ('248-sr', 2160))]
+        python = os.path.join(self.runtime, 'python', 'python.exe' if WINDOWS else 'bin/python3')
+
+        def save(channel, uploader, title, formats=formats):
+            """What yt-dlp says and makes, with made-up details so that YouTube is not asked."""
+            out, details = tempfile.mkdtemp(dir=self.home), os.path.join(site, 'details.json')
+            with open(details, 'w') as f:
+                json.dump({'id': 'aqz-KE-bpKQ', 'extractor': 'youtube', 'extractor_key': 'Youtube', 'webpage_url': address + 'none',
+                           'channel': channel, 'uploader': uploader, 'title': title, 'formats': formats}, f)
+            args = build_args('https://www.youtube.com/watch?v=aqz-KE-bpKQ', out, best=True)[:-2]
+            said = subprocess.run([python, '-I', '-X', 'utf8', '-m', 'yt_dlp', *args, '--load-info-json', details], capture_output=True, encoding='utf-8',
+                                  env={**os.environ, 'PATH': os.path.join(self.runtime, 'bin')})
+            return said.stdout + said.stderr, [os.path.join(out, name) for name in os.listdir(out)]
+
+        for channel, uploader, title, name in ((None, '.hidden', '10:30, who won?', 'hidden - 10 30, who won'), ('...', '...', '???', 'YouTube - video'),
+                                               ('a?' * 60, 'A', 'b:' * 90, 'a ' * 20 + ' - ' + 'b ' * 40)):
+            with self.subTest(name):
+                said, (path,) = save(channel, uploader, title)
+                self.assertEqual(os.path.basename(path), name + ' [aqz-KE-bpKQ] best.mp4', said)
+                self.assertLess(len(os.path.basename(path).encode()), 255)
+                card = json.loads(re.search('^TAPEDECKINFO (.+)$', said, re.M)[1])
+                self.assertEqual((card['uploader'], card['description']), (uploader, title))
+                self.assertIn('format(s): 248\n', said)
+                about = subprocess.run([ffmpeg, '-hide_banner', '-i', path], capture_output=True, encoding='utf-8', errors='replace').stderr
+                self.assertRegex(about, r'(?s)Input #0, mov,mp4.*Video: vp9')
+        said, made = save('C', 'C', 'T', formats[1:])  # only what AI made larger
+        self.assertIn('Requested format is not available', said)
+        self.assertEqual(made, [])
+
     def test_a_video_with_its_sound_apart_is_saved_and_sent_back(self):
-        site, out, tools = os.path.join(self.home, 'site'), os.path.join(self.home, 'Vidéos 日本'), os.path.join(self.runtime, 'bin')
-        os.makedirs(site)
+        site, address = self.serve()
+        out, tools = os.path.join(self.home, 'Vidéos 日本'), os.path.join(self.runtime, 'bin')
         ffmpeg = os.path.join(tools, 'ffmpeg')
         subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=duration=2',
                         '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-map', '0:v', '-map', '1:a', '-f', 'hls', '-hls_playlist_type', 'vod',
                         '-var_stream_map', 'v:0,agroup:sound a:0,agroup:sound', '-master_pl_name', 'clip.m3u8', 'part%v.m3u8'], cwd=site, check=True)
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Server, directory=site))
-        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
 
         python = os.path.join(self.runtime, 'python', 'python.exe' if WINDOWS else 'bin/python3')
-        item = {'id': '1', 'url': f'http://127.0.0.1:{server.server_port}/clip.m3u8'}
+        item = {'id': '1', 'url': address + 'clip.m3u8'}
         system = os.path.join(os.environ['SystemRoot'], 'System32') if WINDOWS else '/usr/bin:/bin'
         said = self.talk([python, '-I', '-c', WITH_LOCAL_LINKS, self.runtime], {'type': 'download', 'items': [item]}, {'type': 'read', 'name': f'{NAME} - clip.mp4', 'token': 1},
                          env={**os.environ, 'TAPEDECK_DIR': out, 'PATH': tools + os.pathsep + system})
