@@ -56,4 +56,5 @@ The same extension and helper now run on Windows 10 and 11 and on Linux.
 - Videos go to the person's real Downloads folder, which may have been moved (Windows, often into OneDrive) or have a name in their own language (Linux).
 - Names reserved by Windows, and dots or spaces at the ends of a name, are changed on every system. `< > " | ? *` are dropped on Windows only, because people do use them on a Mac.
 - `install.ps1` follows `install.sh`, for the PowerShell that comes with Windows, without administrator rights.
+- Browsers from the Snap Store (Ubuntu's own Chromium is one) and Flathub are shut off from other programs, so they cannot start the helper. The installer says so and points to Google Chrome.
 - GitHub tests every pull request on real Linux and Windows machines, including one real install that Chrome itself starts. The sites are not contacted: they turn data centres away.
