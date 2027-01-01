@@ -10,7 +10,7 @@ export const isBusy = (rows) => [...rows.values()].some((r) => r.state === 'queu
 
 export const disconnectNotice = (wasReady) =>
   wasReady
-    ? 'The helper stopped. Press Try again on a video.'
+    ? 'The helper stopped. Press Download to try again.'
     : 'The helper is not set up. Run helper/install.sh, then reload this page.';
 
 export function describe({ state, percent = 0, part = 1, files = [], error }) {

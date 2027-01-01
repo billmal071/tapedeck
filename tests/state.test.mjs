@@ -17,6 +17,8 @@ test('the card keeps the first video\'s details', () => {
 });
 test('the helper-stopped notice names buttons that exist', () => {
   assert.doesNotMatch(disconnectNotice(true), /Download all/);
+  // When nothing failed there is no Try again button, so point at the one that is always there.
+  assert.doesNotMatch(disconnectNotice(true), /Try again on/);
 });
 test('busy until every row has finished', () => {
   let r = rows();
