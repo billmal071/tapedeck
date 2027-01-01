@@ -348,7 +348,7 @@ def attempt(url, out_dir, login, status, best=False):
         running.add(proc)
     status('downloading', percent=0)
     log, files, already = [], [], set()
-    part, key, best = 0, None, 0.0
+    part, key, highest = 0, None, 0.0
     for line in proc.stdout:
         line = line.rstrip('\n')
         if line.startswith('TAPEDECK '):
@@ -358,9 +358,9 @@ def attempt(url, out_dir, login, status, best=False):
             except ValueError:
                 continue
             if current != key:  # video, audio and each extra video download separately
-                part, key, best = part + 1, current, 0.0
-            best = max(best, percent)
-            status('downloading', part=part, percent=best)
+                part, key, highest = part + 1, current, 0.0
+            highest = max(highest, percent)
+            status('downloading', part=part, percent=highest)
         elif line.startswith('TAPEDECKINFO '):
             try:
                 status('downloading', info=trim(json.loads(line.removeprefix('TAPEDECKINFO '))))
