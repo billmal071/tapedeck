@@ -17,7 +17,8 @@ case "$*" in
   *"-m pip"*)
     echo "$* config=$PIP_CONFIG_FILE" >> "$0.log"
     [ ! -e "$0.hang" ] || {{ touch "{{HOME}}/hanging"; sleep 20; }}
-    [ ! -e "$0.fail" ] ;;
+    case "$*" in *--force-reinstall*) ;; *) [ ! -e "$0.offline" ] || exit 0 ;; esac  # as pip does when it has a version already
+    [ ! -e "$0.fail" ] && [ ! -e "$0.offline" ] ;;
   *imageio_ffmpeg*) echo "$(dirname "$0")/ffmpeg" ;;
   *yt_dlp*) echo 2026.12.12 ;;
   *pyexpat*) [ ! -e "$0.noxml" ] ;;
@@ -143,6 +144,15 @@ class InstallTest(unittest.TestCase):
             self.assertIn('still in Downloads/X Videos', done.stderr)
             self.assertNotIn('are now in', done.stdout)
 
+    def test_videos_another_run_already_moved_are_no_problem(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
+            installed(home)
+            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
+            program(os.path.join(tools, 'mv'), '#!/bin/sh\n/bin/mv "$@" || exit\ncase "$*" in *Videos*) exit 1 ;; esac\n')
+            done = self.install(home, tools=tools)
+            self.assertNotIn('Could not move', done.stderr)
+            self.assertIn('helper is ready', done.stdout)
+
     def install_over(self, home):
         installed(home)
         return self.install(home).stdout
@@ -203,7 +213,7 @@ class InstallTest(unittest.TestCase):
             self.assertIn('https://github.com/astral-sh/python-build-standalone/releases/download/', asked[0])
             self.assertRegex(self.lines(tools, 'sums')[0], r'^[0-9a-f]{64}  ')
             updates = self.lines(current(home, 'python', 'bin', 'python3.log'))
-            self.assertEqual(len(updates), 2)  # running it again brings yt-dlp up to date
+            self.assertEqual(len(updates), 4)  # running it again brings yt-dlp up to date
             for flag in ('-I ', '--upgrade', '--isolated', '--only-binary :all:', 'config=/dev/null'):
                 self.assertIn(flag, updates[1])
             self.assertEqual([n for n in os.listdir(os.path.join(home, APP)) if 'download' in n or 'tar' in n], [])
@@ -249,6 +259,25 @@ class InstallTest(unittest.TestCase):
             self.assertIn('internet connection and free space', done.stderr)
             self.assertEqual(self.everything(home), before)
 
+    def test_an_update_without_internet_does_not_claim_to_have_worked(self):
+        with tempfile.TemporaryDirectory() as home:
+            installed(home)
+            program(current(home, 'python', 'bin', 'python3.offline'), '')
+            before = self.everything(home)
+            done = self.install(home, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('internet connection', done.stderr)
+            self.assertNotIn('ready', done.stdout)
+            self.assertEqual(self.everything(home), before)
+
+    def test_tools_that_cannot_be_downloaded_are_explained(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
+            self.network(tools, 'fail')
+            done = self.install(home, check=False, tools=tools)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('internet connection', done.stderr)
+            self.assertEqual(runtimes(home), [])
+
     def test_a_damaged_copy_is_replaced_by_a_fresh_one(self):
         for flag in ('fail', 'noxml'):
             with self.subTest(flag), tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
@@ -277,7 +306,7 @@ class InstallTest(unittest.TestCase):
                 program(current(home, 'python', 'bin', 'python3.hang'), '')
                 before = self.everything(home)
                 running = subprocess.Popen(['bash', INSTALLER], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
-                                           env={'HOME': home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'})
+                                           env={'HOME': home, 'PATH': f'{self.offline}:/usr/bin:/bin:/usr/sbin:/sbin'})
                 for _ in range(200):
                     if os.path.exists(os.path.join(home, 'hanging')):
                         break
@@ -350,6 +379,7 @@ class InstallTest(unittest.TestCase):
             self.assertIn('again to finish', done.stderr)
             self.assertFalse(current(home).endswith('.before'))
             self.assertTrue(os.path.exists(current(home, 'xvs_host.py')))
+            self.assertFalse(os.path.exists(self.registration(home)))  # so Chrome is never sent to a run.sh that is not there
             self.install(home)
             self.assertTrue(os.path.exists(self.registration(home)))
 
@@ -377,7 +407,7 @@ class InstallTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             installed(home)
             done = subprocess.run(['bash', 'helper/install.sh'], cwd=ROOT, capture_output=True, text=True,
-                                  env={'HOME': home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'CDPATH': ROOT})
+                                  env={'HOME': home, 'PATH': f'{self.offline}:/usr/bin:/bin:/usr/sbin:/sbin', 'CDPATH': ROOT})
             self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_other_computers_are_told_it_is_not_for_them_yet(self):
