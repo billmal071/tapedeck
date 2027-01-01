@@ -31,6 +31,50 @@ class InstallTest(unittest.TestCase):
             self.assertTrue(reply['ytdlp'])
             self.assertTrue(reply['ffmpeg'])
 
+    OLD_APP = ('Library', 'Application Support', 'X Video Saver') if sys.platform == 'darwin' else ('.local', 'share', 'x-video-saver')
+
+    def stopped(self, home):
+        """Runs the installer, expects it to stop before changing anything, and returns what it said."""
+        everything = lambda: sorted(os.path.join(d, n) for d, dirs, names in os.walk(home) for n in dirs + names)
+        before = everything()
+        done = subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], capture_output=True, text=True, env=dict(os.environ, HOME=home))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(everything(), before)
+        return done.stderr
+
+    def test_waits_for_the_old_helper_to_finish(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
+            self.put(home, *self.OLD_APP, 'xvs_host.py')
+            helper = os.path.join(home, *self.OLD_APP, 'xvs_host.py')
+            with open(helper, 'w') as f:
+                f.write('import sys; print(1, flush=True); sys.stdin.read()')
+            with subprocess.Popen([sys.executable, helper], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as running:
+                running.stdout.readline()
+                self.assertIn('Close the X Video Saver tab', self.stopped(home))
+                running.stdin.close()
+            self.install_over(home)
+            self.assertEqual(os.listdir(os.path.join(home, 'Downloads')), ['Tape Deck'])
+
+    def test_a_file_in_the_way_of_the_videos_folder_stops_it(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.put(home, 'Downloads', 'Tape Deck')
+            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
+            self.assertIn('Downloads/Tape Deck is a file', self.stopped(home))
+
+    def test_a_move_that_fails_is_explained(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.put(home, 'Downloads', 'X Videos', 'a.mp4')
+            self.put(home, *self.OLD_APP)  # a file where the old helper's folder would be does not matter
+            os.chmod(os.path.join(home, 'Downloads'), 0o500)
+            try:
+                done = subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], capture_output=True, text=True, env=dict(os.environ, HOME=home))
+            finally:
+                os.chmod(os.path.join(home, 'Downloads'), 0o700)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn('still in Downloads/X Videos', done.stderr)
+            self.assertNotIn('are now in', done.stdout)
+
     def install_over(self, home):
         return subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], check=True, capture_output=True, text=True,
                               env=dict(os.environ, HOME=home)).stdout
