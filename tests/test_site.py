@@ -225,6 +225,35 @@ class InstallLineTest(unittest.TestCase):
         self.install(home, tools)
         self.assertTrue(os.path.exists(os.path.join(home, FOLDER, 'manifest.json')))
 
+    def test_a_first_copy_that_is_interrupted_works_the_next_time(self):
+        home, tools = self.computer()
+        program(os.path.join(tools, 'cp'), '#!/bin/sh\ncase "$*" in *"Tape Deck for Chrome"*) echo half > "$HOME/Tape Deck for Chrome/app.js"; '
+                'kill -INT $PPID; kill -INT $$ ;; esac\nexec /bin/cp "$@"\n')  # Ctrl+C
+        self.assertNotEqual(self.install(home, tools, check=False).returncode, 0)
+        os.remove(os.path.join(tools, 'cp'))
+        self.install(home, tools)
+        self.assertGreater(os.path.getsize(os.path.join(home, FOLDER, 'app.js')), 100)
+
+    def test_what_appears_there_during_the_install_is_left_alone(self):
+        for made in ('mkdir "$HOME/Tape Deck for Chrome"; echo mine > "$HOME/Tape Deck for Chrome/my holiday.mp4"', 'echo mine > "$HOME/Tape Deck for Chrome"'):
+            for copying in ('works', 'fails'):
+                with self.subTest(made, copying=copying):
+                    home, tools = self.computer()
+                    with open(os.path.join(tools, 'curl')) as f:
+                        curl = f.read()
+                    program(os.path.join(tools, 'curl'), curl + made + '\n')
+                    if copying == 'fails':
+                        self.copying_stops_half_way(tools)
+                    done = self.install(home, tools, check=False)
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn('run this again', done.stderr)
+                    there = os.path.join(home, FOLDER)
+                    if os.path.isdir(there):
+                        self.assertEqual(os.listdir(there), ['my holiday.mp4'])
+                    else:
+                        with open(there) as f:
+                            self.assertEqual(f.read(), 'mine\n')
+
     def test_an_update_that_stops_half_way_loses_nothing_and_works_the_next_time(self):
         home, tools = self.computer()
         self.install(home, tools)
@@ -289,10 +318,11 @@ class OnlineTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.repo, self.sites, self.tools = (os.path.join(folder.name, name) for name in ('repo', 'sites', 'tools'))
+        self.repo, self.copy, self.sites, self.tools = (os.path.join(folder.name, name) for name in ('repo', 'copy', 'sites', 'tools'))
         self.git('init', '-qb', 'main', self.repo, where=folder.name)
-        self.git('remote', 'add', 'origin', self.repo)
-        self.old, self.new = self.version('old'), self.version('new')
+        self.old = self.version('old')
+        self.git('clone', '-q', self.repo, self.copy)  # it has to fetch what was merged later
+        self.new = self.version('new')
         program(os.path.join(self.tools, 'curl'), f'#!/bin/sh\nfor last; do :; done\nexec cat "{self.sites}/now/${{last##*/}}"\n')
         # Each wait brings the next state of the website.
         program(os.path.join(self.tools, 'sleep'), f'#!/bin/sh\necho >> {self.sites}/waits\nif [ -e {self.sites}/next ]; then rm -rf {self.sites}/now; mv {self.sites}/next {self.sites}/now; fi\n')
@@ -319,7 +349,7 @@ class OnlineTest(unittest.TestCase):
                 subprocess.run(['cp', '-R', os.path.join(self.sites, state), os.path.join(self.sites, name)], check=True)
         if still_cached:
             subprocess.run(['cp', os.path.join(self.sites, 'old', still_cached), os.path.join(self.sites, 'now', still_cached)], check=True)
-        done = subprocess.run(['bash', os.path.join(ROOT, 'tests', 'online.sh'), wanted], cwd=self.repo, capture_output=True, text=True, timeout=60,
+        done = subprocess.run(['bash', os.path.join(ROOT, 'tests', 'online.sh'), wanted], cwd=self.copy, capture_output=True, text=True, timeout=60,
                               env={**os.environ, 'PATH': self.tools + os.pathsep + os.environ['PATH']})
         waits = os.path.join(self.sites, 'waits')
         return done.stdout.strip(), os.path.getsize(waits) if os.path.exists(waits) else 0
@@ -366,12 +396,13 @@ class WindowsInstallLineTest(unittest.TestCase):
             f.write(f'@echo off\nrem runtime: {name}\n')
         self.curl(os.path.join(SITE, 'tape-deck.tar.gz'))
 
-    def curl(self, download):
+    def curl(self, download, also=''):
         windows.exe(os.path.join(self.tools, 'curl.exe'), f"""
 import shutil, sys
 with open({os.path.join(self.tools, 'asked')!r}, 'a') as f:
     f.write(' '.join(sys.argv[1:]) + '\\n')
 shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
+{also}
 """)
 
     def install(self, before=''):
@@ -425,6 +456,17 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
         done = self.install()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertGreater(os.path.getsize(os.path.join(self.folder, 'app.js')), 100)
+
+    def test_what_appears_there_during_the_install_is_left_alone(self):
+        video = os.path.join(self.folder, 'my holiday.mp4')
+        self.curl(os.path.join(SITE, 'tape-deck.tar.gz'), also=f"import os; os.mkdir({self.folder!r}); open({video!r}, 'w').close()")
+        for before in ('', 'function Copy-Item { throw "The disk is full." };'):
+            with self.subTest(before):
+                done = self.install(before)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn('run this again', done.stdout)
+                self.assertEqual(os.listdir(self.folder), ['my holiday.mp4'])
+                os.remove(video); os.rmdir(self.folder)
 
     def test_a_folder_that_cannot_be_changed_is_noticed_before_anything_is(self):
         self.assertEqual(self.install().returncode, 0)
