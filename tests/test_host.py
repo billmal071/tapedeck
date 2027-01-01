@@ -63,7 +63,17 @@ for i, a in enumerate(sys.argv):
               '{"uploader": "A", "uploader_id": "a", "description": "hello https://t.co/x", "thumbnail": "https://pbs.twimg.com/t.jpg", "duration_string": "0:12", "other": 1}'), flush=True)
 def finished(path):
     print(done.replace('%(filepath)s', path), flush=True)
-open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
+def note(text):
+    busy = os.environ['FAKE_LOG'] + '.busy'
+    while True:
+        try:
+            os.mkdir(busy); break
+        except (FileExistsError, PermissionError):
+            time.sleep(0.01)  # on Windows two that append at once can overwrite each other
+    with open(os.environ['FAKE_LOG'], 'a') as f:
+        f.write(text + '\\n')
+    os.rmdir(busy)
+note(url)
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/17'):
