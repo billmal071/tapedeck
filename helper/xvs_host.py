@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Native Messaging host for Tape Deck: runs yt-dlp for the extension."""
-import base64, fcntl, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
+import base64, fcntl, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
-# One entry per site: its name in our ids, the links we accept (group 1 is the post), the only yt-dlp
-# extractors allowed to handle them, and the file name. The extractors keep a post from leading
-# anywhere else, such as a link card to another site or a short link to somebody's whole account.
+# Per site: prefix of our post ids, accepted links (group 1 is the post), allowed yt-dlp extractors, file name.
 SITES = [
     ('', re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/(\d+)'),
      'twitter,twitter:(?!shortener).*', '%(uploader_id)s - %(display_id)s'),
-    ('tiktok:', re.compile(r'https://(?:www\.tiktok\.com/(?:@[\w.-]+/video|t)|v[mt]\.tiktok\.com)/(\w+)', re.A),
+    ('tiktok:', re.compile(r'https://(?:www\.tiktok\.com/(?:@[\w.-]*/video|t)|v[mt]\.tiktok\.com)/(\w+)', re.A),
      'TikTok,vm.tiktok', '%(uploader,channel|TikTok)s - %(id)s'),
     ('instagram:', re.compile(r'https://www\.instagram\.com/(?:p|tv|reel)/([\w-]+)', re.A),
      'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s'),
@@ -19,12 +18,14 @@ NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
-LOCKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.locks')  # ours, not shared /tmp
+FOLLOW_SECONDS = 10
+# Ours, not shared /tmp. run.sh says where, since an older copy of this may be running too.
+LOCKS = os.path.join(os.environ.get('TAPE_DECK') or os.path.dirname(os.path.abspath(__file__)), '.locks')
 CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
-VERSION = 8  # must match HELPER_VERSION in extension/state.js
+VERSION = 9  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -50,6 +51,33 @@ def post_id(url):
     return find_site(url)[0]
 
 
+def redirect_of(url):
+    """Where a link leads, or '' if it leads nowhere or the site cannot be reached."""
+    parts = urlsplit(url)
+    try:
+        site = http.client.HTTPSConnection(parts.hostname, timeout=FOLLOW_SECONDS)
+        try:
+            site.request('HEAD', parts.path, headers={'User-Agent': 'Mozilla/5.0'})
+            return site.getresponse().getheader('Location') or ''
+        finally:
+            site.close()
+    except (OSError, http.client.HTTPException):
+        return ''
+
+
+def full_link(url):
+    """The full form of a TikTok short link, so that every link to a video counts as the same post."""
+    if re.match(r'https://(?:v[mt]\.tiktok\.com|www\.tiktok\.com/t)/', url):
+        answer = []  # from a thread, because the connection's own limit starts again for each address of the site
+        asking = threading.Thread(target=lambda: answer.append(redirect_of(url)), daemon=True)
+        asking.start()
+        asking.join(FOLLOW_SECONDS)
+        video = re.match(r'https://(?:www|m)\.tiktok\.com/(?:(@[\w.-]*)/video|v)/(\d+)', answer[0] if answer else '', re.A)
+        if video:
+            return f'https://www.tiktok.com/{video[1] or "@"}/video/{video[2]}'
+    return url
+
+
 def build_args(url, out_dir, use_cookies):
     _, extractors, template = find_site(url)
     args = ['yt-dlp', '--ignore-config', '--no-quiet', '--newline', '--no-simulate',
@@ -69,7 +97,7 @@ def trim(info):
     return {k: info[k] for k in keys if info.get(k)}
 
 
-def classify(output):
+def classify(output, use_cookies=False):
     # Only ERROR lines: the rest of the log holds usernames and routine cookie messages.
     errors = [line[6:].strip() for line in output.splitlines() if line.startswith('ERROR:')]
     error = errors[-1] if errors else ''
@@ -79,15 +107,17 @@ def classify(output):
     if re.search(r'no video could be found|no video formats found|no suitable extractor|there is no video|requested format is not available', low):
         return 'No video in this post'
     if 'ip address is blocked' in low:
-        return 'TikTok refused to show this post on your connection. Try again on another network.'
+        return 'TikTok would not show this post. It may be private or removed, or TikTok may be blocked on your connection.'
     if 'no module named expat' in low:
-        return 'yt-dlp on this computer cannot read this post. Run helper/install.sh to see how to fix it.'
+        return 'yt-dlp on this computer cannot read this post. Run helper/install.sh again to fix it.'
     # Reading cookies started but never reported how many it got.
     unread = 'Extracting cookies from' in output and not re.search(r'Extracted \d+ cookies', output)
     needs_login = re.search(r'authentication|\blog ?in\b|logged.in|nsfw|age-restricted|protected|--cookies', low)
     undecrypted = re.search(r'[1-9]\d* could not be decrypted', output)
     if re.search(r'cookies? database|decrypt|keyring|keychain', low) or (needs_login and undecrypted) or unread:
         return 'Could not read Chrome cookies. Allow access when macOS asks, or switch off "Use my Chrome login".'
+    if needs_login and use_cookies:
+        return 'The site would not show this post, even with your Chrome login. Check that it opens in Chrome, or try again later.'
     if needs_login:
         return 'This post needs a login. Switch on "Use my Chrome login" and try again.'
     return error[:200] or 'Download failed'
@@ -165,7 +195,8 @@ def download(item, out_dir, use_cookies):
 
     if not valid_url(item.get('url')):
         return status('failed', error='Not a link to a post on X, TikTok or Instagram')
-    post, name = post_id(item['url']), safe_name(item.get('name'))
+    url = full_link(item['url'])
+    post, name = post_id(url), safe_name(item.get('name'))
     # Two tabs fetching one post would share a .part file, so they take turns.
     try:
         os.makedirs(LOCKS, mode=0o700, exist_ok=True)
@@ -178,6 +209,9 @@ def download(item, out_dir, use_cookies):
         turn = None
     try:
         known = recall(out_dir, post)
+        if not known['kept'] and item['url'] != url:  # saved when the short link could not be followed?
+            short = recall(out_dir, post_id(item['url']))
+            known = short if short['kept'] else known
         if known['whole']:
             files = rename([path for path, _ in known['kept']], name)
             remember(out_dir, post, files, [own for _, own in known['kept']], name or known['name'], known['info'])
@@ -186,12 +220,12 @@ def download(item, out_dir, use_cookies):
         # Some of the post is missing. Give the rest the names yt-dlp expects, so it fetches only what is not here.
         moved = [(own, path) for path, own in known['kept'] if try_move(path, own)]
         try:
-            result = attempt(item['url'], out_dir, use_cookies, status)
+            result = attempt(url, out_dir, use_cookies, status)
             if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
                 status('downloading', retrying=True, percent=0)
                 time.sleep(RETRY_SECONDS)
                 saved_before = set(result[1])
-                result = attempt(item['url'], out_dir, use_cookies, status)
+                result = attempt(url, out_dir, use_cookies, status)
                 if result:
                     result = (result[0], result[1], result[2] - saved_before, result[3])
             files = report(*result, use_cookies, status, name) if result else None
@@ -222,7 +256,7 @@ def report(code, files, already, log, use_cookies, status, name=''):
     else:
         # Drop the card errors so the message describes what actually went wrong.
         relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log
-        error = classify('\n'.join(relevant))
+        error = classify('\n'.join(relevant), use_cookies)
         if not real and any(LIVE in x for x in log):
             error = "Live broadcasts can't be saved. Try again after it ends."
 

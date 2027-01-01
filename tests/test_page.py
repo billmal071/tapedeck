@@ -40,7 +40,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:8}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:9}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -61,7 +61,7 @@ class PageTest(unittest.TestCase):
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:8}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:9}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -79,7 +79,7 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:8});
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:9});
             const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
@@ -176,6 +176,23 @@ class PageTest(unittest.TestCase):
             $('go').click(); ok('sent', sent.at(-1).items.map(i=>i.id).join()==='tiktok:ZMabc,instagram:CDU');
             ok('card', document.querySelector('.who').textContent==='TikTok video');''')
 
+    def test_links_to_something_other_than_a_video_say_so(self):
+        self.run_page('''const notice=()=>$('notice').textContent;
+            type('https://www.instagram.com/share/reel/Abc'); ok('alone '+notice(), notice().includes('share link') && notice().includes('not a video'));
+            type('https://www.tiktok.com/@a/photo/12 https://x.com/a/status/1'); ok('mixed '+notice(), notice().startsWith('1 link skipped') && notice().includes('photos'));
+            $('go').click(); ok('after sending '+notice(), notice().includes('photos'));
+            type('https://youtu.be/q'); ok('other site '+notice(), notice().includes('X, TikTok or Instagram') && !notice().includes('share'));''')
+
+    def test_cards_that_look_the_same_sound_different(self):
+        self.run_page('''type('https://www.instagram.com/reel/A https://www.instagram.com/reel/B https://x.com/ab/status/1'); $('go').click();
+            const heard=()=>[...document.querySelectorAll('.thumb')].map(b=>b.getAttribute('aria-label')).join();
+            ok(heard(), heard()==='Show Instagram reel 1 on the TV,Show Instagram reel 2 on the TV,Show @ab on the TV');
+            st('instagram:B',{state:'failed',error:'x'}); ok($('announce').textContent, $('announce').textContent==='Instagram reel 2: x');
+            ok('retry', document.querySelector('li.failed .retry').getAttribute('aria-label')==='Try Instagram reel 2 again');
+            st('instagram:A',{state:'saved',files:['/d/a.mp4'],info:{uploader:'Ann'}}); st('1',{state:'saved',files:['/d/b.mp4'],info:{uploader:'Ann'}});
+            ok('links', [...document.querySelectorAll('.who')].map(a=>a.getAttribute('aria-label')).join()==='Ann 1,Instagram reel,Ann 2');
+            document.querySelectorAll('li.saved .watch')[1].click(); ok($('announce').textContent, $('announce').textContent==='Loading Ann 2');''')
+
     def test_a_picture_that_no_longer_loads_is_hidden(self):
         self.run_page('''const url='https://pbs.twimg.com/gone.jpg'; type('https://x.com/a/status/1'); $('go').click();
             st('1',{state:'saved',files:['/d/a.mp4'],info:{uploader:'A',thumbnail:url}}); const img=document.querySelector('.thumb img');
@@ -189,7 +206,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:8}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:9}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')

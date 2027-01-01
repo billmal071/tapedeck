@@ -1,4 +1,4 @@
-import { otherLinks, parseLinks, whose } from './links.js';
+import { notAVideo, otherLinks, parseLinks, whose } from './links.js';
 import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
@@ -21,6 +21,11 @@ let token = 0;
 let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const nameOf = (r) => r.info?.uploader ?? whose(r.url);
+// For screen readers: numbered when several tapes share a name.
+function spokenName(r) {
+  const same = [...rows.values()].filter((other) => nameOf(other) === nameOf(r));
+  return same.length > 1 ? `${nameOf(r)} ${same.findIndex((other) => other.id === r.id) + 1}` : nameOf(r);
+}
 
 const gone = new Set(); // pictures that failed to load: some sites' links to them expire
 const pictureOf = (info) => (gone.has(info?.thumbnail) ? '' : safeThumbnail(info?.thumbnail));
@@ -68,7 +73,7 @@ function load(index) {
   if (!port) connect();
   port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
   const which = playing.files.length > 1 ? `, video ${index + 1} of ${playing.files.length}` : '';
-  $('announce').textContent = `Loading ${nameOf(rows.get(playing.id))}${which}`;
+  $('announce').textContent = `Loading ${spokenName(rows.get(playing.id))}${which}`;
   renderTV();
 }
 
@@ -177,6 +182,7 @@ function render() {
     const find = (selector) => el.querySelector(selector);
     const info = r.info ?? {};
     const name = nameOf(r);
+    const spoken = spokenName(r);
     const done = r.state === 'saved' || r.state === 'skipped';
     const progress = done ? 100 : Math.round(r.percent ?? 0);
     el.className = r.state;
@@ -185,20 +191,21 @@ function render() {
     const thumbnail = pictureOf(info);
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
-    find('.thumb').setAttribute('aria-label', `${done ? 'Watch' : 'Show'} ${name} on the TV`);
+    find('.thumb').setAttribute('aria-label', `${done ? 'Watch' : 'Show'} ${spoken} on the TV`);
     find('.thumb').setAttribute('aria-pressed', String(r.id === picked));
     find('.sticker').textContent = { downloading: 'recording', saved: 'saved', skipped: 'already taped', failed: 'no luck' }[r.state] ?? '';
     find('.length').textContent = clock(info.duration_string);
     find('.who').textContent = name;
     find('.who').href = r.url;
+    find('.who').setAttribute('aria-label', spoken);
     find('.text').textContent = postText(info.description);
-    find('.window').setAttribute('aria-label', `${name} download`);
+    find('.window').setAttribute('aria-label', `${spoken} download`);
     find('.window').setAttribute('aria-valuenow', progress);
     find('.note').textContent = describe(r);
     find('.retry').hidden = r.state !== 'failed';
     find('.watch').hidden = !(done && r.files?.length);
-    find('.watch').setAttribute('aria-label', `Watch ${name} on the TV`);
-    find('.retry').setAttribute('aria-label', `Try ${name} again`);
+    find('.watch').setAttribute('aria-label', `Watch ${spoken} on the TV`);
+    find('.retry').setAttribute('aria-label', `Try ${spoken} again`);
   }
   renderTV();
   $('summary').textContent = summary(rows);
@@ -237,7 +244,13 @@ function start(items) {
   port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
 }
 
-const skippedNote = (n) => (n ? `${n} link${n > 1 ? 's' : ''} skipped. Only posts from X, TikTok and Instagram work.` : '');
+const WRONG_KIND = "Profiles, stories and photos can't be saved. For an Instagram share link, open it and copy the address it leads to.";
+function skippedNote(text) {
+  const n = otherLinks(text);
+  if (!n) return '';
+  return `${n} link${n > 1 ? 's' : ''} skipped. ${notAVideo(text) ? WRONG_KIND : 'Only posts from X, TikTok and Instagram work.'}`;
+}
+
 
 function backToQueue() {
   stopPlaying();
@@ -247,9 +260,9 @@ function backToQueue() {
 function submit() {
   const items = toQueue(parseLinks($('links').value), rows);
   if (!items.length) return;
-  const skipped = otherLinks($('links').value);
+  const skipped = skippedNote($('links').value);
   $('links').value = '';
-  $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
+  $('notice').textContent = [setupProblem, skipped].filter(Boolean).join(' ');
   $('links').focus({ preventScroll: true }); // the button or name box just used is going away
   start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
   updateButton();
@@ -278,7 +291,7 @@ function connect() {
     }
     rows = applyStatus(rows, msg);
     if (batch.has(msg.id) && rows.has(msg.id)) batch.set(msg.id, rows.get(msg.id));
-    if (msg.state === 'failed' && rows.has(msg.id)) $('announce').textContent = `${nameOf(rows.get(msg.id))}: ${msg.error}`;
+    if (msg.state === 'failed' && rows.has(msg.id)) $('announce').textContent = `${spokenName(rows.get(msg.id))}: ${msg.error}`;
     render();
   });
   port.onDisconnect.addListener(() => {
@@ -304,10 +317,9 @@ function connect() {
 
 $('links').addEventListener('input', () => {
   const text = $('links').value.trim();
-  const other = otherLinks(text);
   $('notice').textContent = text && !parseLinks(text).length
-    ? 'No video links found. Copy the link of a post on X, TikTok or Instagram.'
-    : [setupProblem, skippedNote(other)].filter(Boolean).join(' ');
+    ? notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.'
+    : [setupProblem, skippedNote(text)].filter(Boolean).join(' ');
   keepDraft();
   updateButton();
 });

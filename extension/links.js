@@ -3,8 +3,10 @@
 const KINDS = [
   [/https?:\/\/(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/gi,
     (user, id) => [id, `https://x.com/${user.replace(/\/web$/i, '')}/status/${id}`]],
-  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(@[\w.-]+)\/video\/(\d+)/gi,
+  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(@[\w.-]*)\/video\/(\d+)/gi,
     (user, id) => [`tiktok:${id}`, `https://www.tiktok.com/${user}/video/${id}`]],
+  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(?:v|embed(?:\/v\d)?)\/(\d+)/gi,
+    (id) => [`tiktok:${id}`, `https://www.tiktok.com/@/video/${id}`]],
   [/https?:\/\/(vm|vt)\.tiktok\.com\/(\w+)/gi,
     (host, code) => [`tiktok:${code}`, `https://${host.toLowerCase()}.tiktok.com/${code}`]],
   [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/t\/(\w+)/gi,
@@ -23,14 +25,19 @@ export function parseLinks(text) {
   return [...posts.values()];
 }
 
-export const otherLinks = (text) =>
-  (text.match(/https?:\/\/\S+/gi) ?? []).filter((link) => !parseLinks(link).length).length;
+const skipped = (text) => (text.match(/https?:\/\/\S+/gi) ?? []).filter((link) => !parseLinks(link).length);
+
+export const otherLinks = (text) => skipped(text).length;
+
+// Whether a skipped link is from a site we support, such as a profile or a photo.
+export const notAVideo = (text) =>
+  skipped(text).some((link) => /^https?:\/\/(?:[\w-]+\.)*(?:x|twitter|tiktok|instagram)\.com(?:[/?#]|$)/i.test(link));
 
 // The best name for a tidy link before the site has told us who posted it.
 export function whose(url) {
   const { host, pathname } = new URL(url);
   const [first] = pathname.slice(1).split('/');
   if (host === 'x.com') return first === 'i' ? 'X post' : `@${first}`;
-  if (host.endsWith('tiktok.com')) return first.startsWith('@') ? first : 'TikTok video';
+  if (host.endsWith('tiktok.com')) return /^@./.test(first) ? first : 'TikTok video';
   return first === 'reel' ? 'Instagram reel' : 'Instagram post';
 }

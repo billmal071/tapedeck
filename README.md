@@ -3,9 +3,14 @@
 Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
 
 ## Install (once)
-1. `brew install yt-dlp ffmpeg python`
-2. `bash helper/install.sh` (run it again after updating the code)
+For Mac (and Linux, not tried yet), with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder.
+1. On GitHub press **Code**, then **Download ZIP**, and double-click the file. Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
+2. Open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return. It downloads about 60 MB.
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
+
+To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If the installer fails or you stop it, the helper you had stays as it was: run the installer again when you can.
+
+To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's: in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck` (on Linux, `~/.local/share/tape-deck`). Your videos stay in Downloads.
 
 ## Use
 Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Downloads/Tape Deck`. Keep the tab open until they finish.
@@ -15,9 +20,7 @@ Type a name under the paste box to choose the file name. A post you already save
 **Use my Chrome login** is for private or age-restricted posts. It lets `yt-dlp` read your Chrome cookies on this computer; macOS may ask you to allow it.
 
 ## If downloads start failing
-The sites change often. Run `brew upgrade yt-dlp` (or `uv tool upgrade yt-dlp`).
-
-If Instagram says this computer cannot read the post, run `bash helper/install.sh`: it checks for the cause and says how to fix it.
+The sites change often, and yt-dlp follows them. Run the installer again (step 2 above) to get the latest one.
 
 ## What works
 Posts on X, videos on TikTok (short links too), and posts and reels on Instagram. Not profiles, stories, live broadcasts or photo slideshows, and not Instagram's `/share/` links: open those first and copy the address.
