@@ -329,12 +329,14 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(made, [False, True, False])
 
     def test_youtubes_robot_check_gets_a_second_try(self):
-        said = 'ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication.'
-        for second, state in (((0, ['/d/a.mp4'], set(), []), 'saved'), ((1, [], set(), [said]), 'failed')):
+        bot, captcha = ('ERROR: [youtube] aqz-KE-bpKQ: ' + said for said in (
+            'Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication.',
+            'Video unavailable. YouTube is requiring a captcha challenge before playback'))
+        for said, second, state in ((bot, (0, ['/d/a.mp4'], set(), []), 'saved'), (bot, (1, [], set(), [bot]), 'failed'), (captcha, (1, [], set(), [captcha]), 'failed')):
             with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', side_effect=[(1, [], set(), [said]), second]) as tries, \
                     mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.RETRY_SECONDS', 0):
-                download({'id': '1', 'url': self.YOUTUBE}, d)
-            self.assertEqual((tries.call_count, send.call_args[0][0]['state']), (2, state))
+                download({'id': '1', 'url': self.YOUTUBE}, d, best=True)
+            self.assertEqual(([call.args[4] for call in tries.call_args_list], send.call_args[0][0]['state']), ([True, True], state))
 
     def test_reasons_from_youtube(self):
         def why(text, login=None):
@@ -343,16 +345,31 @@ class UnitTest(unittest.TestCase):
         for said, reason in (('Sign in to confirm your age. This video may be inappropriate for some users.' + hint, 'age-restricted'),
                              ('Sign in to confirm you\u2019re not a bot.' + hint, 'robot'),
                              ("Private video. Sign in if you've been granted access to this video." + hint, 'private'),
+                             ('This video is private. If the owner of this video has granted you access, please sign in.' + hint, 'private'),
                              ("Join this channel to get access to members-only content like this video, and other exclusive perks.", 'members'),
                              ('This video is unavailable', 'removed'),
                              ('Video unavailable. The uploader has not made this video available in your country', 'country'),
                              ("Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour.", 'an hour'),
-                             ('Premieres in 2 hours', 'not started'), ('This live event will begin in 3 days.', 'not started')):
+                             ('Premieres in 2 hours', 'not started'), ('This live event will begin in 3 days.', 'not started'),
+                             ('Requested format is not available. Use --list-formats for a list of available formats', 'did not hand over'),
+                             ('No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues', 'did not hand over'),
+                             ('The following content is not available on this app. Watch on the latest version of YouTube.', 'did not hand over'),
+                             ('Video unavailable. YouTube is requiring a captcha challenge before playback', 'robot'),
+                             ('Please sign in.' + hint, "wants a login for this video, so it can't be saved"),
+                             ('Unable to download API page: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)', 'the site refused to show this post'),
+                             ('Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)', 'an hour'),
+                             ("Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' "
+                              '([Errno 8] nodename nor servname provided, or not known)', 'could not reach youtube'),
+                             *(('Unable to download API page: ' + problem, 'could not reach youtube') for problem in (
+                                 '[Errno 8] nodename nor servname provided, or not known', '[Errno -3] Temporary failure in name resolution', '[Errno 11001] getaddrinfo failed',
+                                 "Failed to resolve 'www.youtube.com' ([Errno -2] Name or service not known)", '[Errno 51] Network is unreachable', 'Read timed out. (read timeout=20.0)'))):
             for login in (None, True, False):
-                got = why('[youtube] aqz-KE-bpKQ: ' + said, login)
-                self.assertIn(reason, got.lower())
-                self.assertNotIn('Chrome login', got)
-                self.assertNotIn('--cookies', got)
+                with self.subTest(said, login=login):
+                    got = why('[youtube] aqz-KE-bpKQ: ' + said, login)
+                    self.assertIn(reason, got.lower())
+                    self.assertNotIn('Chrome login', got)
+                    self.assertNotIn('--', got)
+                    self.assertEqual('private' in got, reason in ('private', 'members'), got)
         self.assertEqual(why('[youtube] aqz-KE-bpKQ: Something new'), 'Something new')
         self.assertIn('refused', why('unable to download video data: HTTP Error 403: Forbidden'))
 

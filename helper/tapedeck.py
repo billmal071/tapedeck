@@ -26,7 +26,7 @@ USUAL = 'res:1080,vcodec:h264,acodec:aac'  # for YouTube: sharp, and plays nearl
 NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has several videos
 
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
-                       r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)|not a bot', re.I)
+                       r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)|not a bot|captcha challenge', re.I)
 RETRY_SECONDS = 2
 FOLLOW_SECONDS = 10
 LOGIN_SECONDS = 60  # yt-dlp reads its login file when it starts, so an older one is not needed even if in use
@@ -37,6 +37,7 @@ CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
+REFUSED = 'The site refused to show this post. Try again later.'
 DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³])\s*(\.|$)', re.I)  # Windows keeps these names for itself
 VERSION = 13  # must match HELPER_VERSION in extension/state.js
 
@@ -279,10 +280,14 @@ def trim(info):
 
 def youtube_reason(said):
     low = said.lower()
-    for sign, reason in (('confirm your age', "Age-restricted YouTube videos can't be saved, because they need a YouTube login and Tape Deck does not use yours."),
-                         ('not a bot', 'YouTube wants to check that you are not a robot. Try again later, or on another connection.'),
-                         ('rate-limited', 'YouTube has had too many requests from your connection. Try again in an hour.'),
-                         ('private video|members|join this channel|sign in|--cookies', "This YouTube video is private or only for members, so it can't be saved."),
+    for sign, reason in (('servname|getaddrinfo|name resolution|failed to resolve|unreachable|timed out', 'Could not reach YouTube. Check your internet connection.'),
+                         ('http error 403', REFUSED),
+                         ('http error 429|rate-limited', 'YouTube has had too many requests from your connection. Try again in an hour.'),
+                         ('not a bot|captcha', 'YouTube wants to check that you are not a robot. Try again later, or on another connection.'),
+                         ('requested format|no video formats|on this app', 'YouTube did not hand over this video. Try again later, or run the Tape Deck installer again.'),
+                         ('confirm your age', "Age-restricted YouTube videos can't be saved, because they need a YouTube login and Tape Deck does not use yours."),
+                         ('private|members|join this channel', "This YouTube video is private or only for members, so it can't be saved."),
+                         ('sign in|--cookies', "YouTube wants a login for this video, so it can't be saved."),
                          ('premieres|will begin', 'This video has not started yet. Try again after it ends.'),
                          ('country', 'This YouTube video is not available in your country.'),
                          ('unavailable|not available|removed|terminated', 'This YouTube video is not available. It may have been removed.')):
@@ -298,7 +303,7 @@ def classify(output, use_cookies=False):
     error = errors[-1] if errors else ''
     low = error.lower()
     youtube = re.match(r'\[youtube\] [\w-]+: (.*)', error)
-    if youtube and 'no video formats found' not in low and 'requested format' not in low:
+    if youtube:
         return youtube_reason(youtube[1])
     if 'no suitable extractor found for url https://www.tiktok.com' in low:  # a dead short link, or a slideshow
         return 'This TikTok link does not lead to a video. It may have been removed.'
@@ -313,7 +318,7 @@ def classify(output, use_cookies=False):
     if (needs_login or refused) and use_cookies:
         return 'The site would not show this post, even with your Chrome login. Check that you are logged in and it opens in Chrome, or try again later.'
     if refused:
-        return 'The site refused to show this post. Try again later.'
+        return REFUSED
     if needs_login:
         return 'This post needs a login. Switch on "Use my Chrome login" and try again.'
     return error[:200] or 'Download failed'
