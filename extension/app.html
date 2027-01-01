@@ -17,6 +17,7 @@
       <div class="screen">
         <canvas id="static" width="160" height="90" aria-hidden="true"></canvas>
         <img id="tv-picture" alt="" hidden>
+        <video id="tv-video" controls playsinline hidden aria-label="Saved video"></video>
         <div class="osd" aria-hidden="true"><span id="osd-mode"></span><span id="osd-value"></span><span id="osd-title"></span></div>
         <div class="glass" aria-hidden="true"></div>
       </div>
@@ -28,6 +29,7 @@
       <label class="slot"><span>Insert links</span>
         <textarea id="links" spellcheck="false" placeholder="https://x.com/name/status/123" aria-describedby="hint"></textarea>
       </label>
+      <div id="names" role="group" aria-label="Names for the videos (optional)"></div>
       <p id="hint">One per line, or paste a whole message. ⌘ or Ctrl + Enter downloads.</p>
       <div class="keys">
         <button id="go" disabled>Download</button>

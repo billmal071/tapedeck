@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native Messaging host for X Video Saver: runs yt-dlp for the extension."""
-import fcntl, json, os, re, shutil, signal, struct, subprocess, sys, threading, time
+import base64, fcntl, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
@@ -10,7 +10,9 @@ TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporar
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
 LOCKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.locks')  # ours, not shared /tmp
-VERSION = 3  # must match HELPER_VERSION in extension/state.js
+CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
+MAX_PLAY = 500 * 1024 * 1024
+VERSION = 4  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -146,7 +148,7 @@ def download(item, out_dir, use_cookies):
             if result:
                 result = (result[0], result[1], result[2] - saved_before, result[3])
         if result:
-            report(*result, use_cookies, status)
+            report(*result, use_cookies, status, safe_name(item.get('name')))
     except OSError:
         status('failed', error='yt-dlp not found. Run helper/install.sh.')
     except Exception as e:  # a row must never be left spinning
@@ -156,12 +158,13 @@ def download(item, out_dir, use_cookies):
             turn.close()
 
 
-def report(code, files, already, log, use_cookies, status):
+def report(code, files, already, log, use_cookies, status, name=''):
     # A quoted video can be saved while the post's own link card, which we do not follow, errors.
     # Any other error means a video is missing, even if a card error came after it.
     real = [x for x in log if x.startswith('ERROR:') and classify(x) != 'No video in this post']
     if files and (code == 0 or (not real and classify('\n'.join(log)) == 'No video in this post')):
-        status('skipped' if already.issuperset(files) else 'saved', files=files)
+        state = 'skipped' if already.issuperset(files) else 'saved'
+        status(state, files=rename(files, name) if name else files)
     else:
         # Drop the card errors so the message describes what actually went wrong.
         relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log
@@ -184,6 +187,57 @@ def shutdown(*_):
             except OSError:
                 pass
     os._exit(0)
+
+
+def safe_name(name):
+    if not isinstance(name, str):
+        return ''
+    name = re.sub(r'[\x00-\x1f\x7f/\\:]+', ' ', name).strip().lstrip('. ')
+    return name.encode()[:180].decode(errors='ignore').strip()
+
+
+def rename(files, name):
+    """Give saved videos the chosen name without ever replacing another file."""
+    result = []
+    for number, path in enumerate(files, 1):
+        folder, ext = os.path.dirname(path), os.path.splitext(path)[1]
+        stem = f'{name} #{number}' if len(files) > 1 else name
+        target, copy = os.path.join(folder, stem + ext), 1
+        while target != path:
+            try:
+                os.link(path, target)  # fails if the name is taken
+                os.remove(path)
+                break
+            except FileExistsError:
+                copy += 1
+                target = os.path.join(folder, f'{stem} ({copy}){ext}')
+            except OSError:
+                target = path
+        result.append(target)
+    return result
+
+
+def send_video(name, token, out_dir):
+    try:
+        if not isinstance(name, str) or name != os.path.basename(name) or not name.endswith('.mp4'):
+            raise OSError('not one of our videos')
+        fd = os.open(os.path.join(out_dir, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as f:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError('not a file')
+            if info.st_size > MAX_PLAY:
+                return send({'type': 'notice', 'error': 'Too big to play here. Open the videos folder instead.'})
+            left = info.st_size
+            while True:
+                data = f.read(CHUNK)
+                left -= len(data)
+                last = left <= 0 or not data
+                send({'type': 'chunk', 'token': token, 'data': base64.b64encode(data).decode(), 'last': last})
+                if last:
+                    return
+    except OSError:
+        send({'type': 'notice', 'error': 'That video is no longer in the videos folder.'})
 
 
 def clear_old_locks():
@@ -209,6 +263,9 @@ def open_folder(out_dir):
 def handle(msg, pool, out_dir):
     if msg.get('type') == 'ping':
         send({'type': 'ready', 'version': VERSION, 'ytdlp': shutil.which('yt-dlp'), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+    elif msg.get('type') == 'read':
+        # Its own thread: sending a video must not hold up status messages or downloads.
+        threading.Thread(target=send_video, args=(msg.get('name'), msg.get('token'), out_dir), daemon=True).start()
     elif msg.get('type') == 'open':
         open_folder(out_dir)
     elif msg.get('type') == 'download':

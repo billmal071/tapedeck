@@ -15,12 +15,74 @@ let rows = new Map();
 let port = null;
 let setupProblem = '';
 let picked = null;
+let names = JSON.parse(sessionStorage.getItem('names') ?? '{}'); // post id -> chosen file name
+let playing = null; // { id, files, index, token, pieces, url }
+let token = 0;
 let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const nameOf = (r) => {
   const handle = r.info?.uploader_id ?? new URL(r.url).pathname.split('/')[1];
   return r.info?.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
 };
+
+// One optional name box per link waiting to be downloaded.
+function renderNames() {
+  const items = toQueue(parseLinks($('links').value), rows);
+  const old = new Map([...$('names').children].map((el) => [el.dataset.id, el]));
+  const wanted = items.map(({ id, url }) => {
+    if (old.has(id)) return old.get(id);
+    const label = document.createElement('label');
+    label.dataset.id = id;
+    const who = document.createElement('span');
+    who.textContent = `Name for @${new URL(url).pathname.split('/')[1]}`;
+    const input = document.createElement('input');
+    Object.assign(input, { value: names[id] ?? '', placeholder: 'optional', maxLength: 100 });
+    input.addEventListener('input', () => { names[id] = input.value; sessionStorage.setItem('names', JSON.stringify(names)); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    label.append(who, input);
+    return label;
+  });
+  // Only touch the list when the links change, so a box being typed in keeps focus.
+  if ([...old.keys()].join() !== items.map((i) => i.id).join()) $('names').replaceChildren(...wanted);
+}
+
+function stopPlaying() {
+  if (playing?.url) URL.revokeObjectURL(playing.url);
+  playing = null;
+  $('tv-video').removeAttribute('src');
+  $('tv-video').load();
+  $('tv-video').hidden = true;
+}
+
+function load(index) {
+  playing.index = index;
+  playing.token = ++token;
+  playing.pieces = [];
+  if (!port) connect();
+  port?.postMessage({ type: 'read', name: playing.files[index].split('/').pop(), token });
+}
+
+function watch(id) {
+  stopPlaying();
+  picked = id;
+  playing = { id, files: rows.get(id).files };
+  load(0);
+  render();
+  $('tv-video').scrollIntoView({ block: 'nearest' });
+}
+
+function receive(piece) {
+  if (!playing || piece.token !== playing.token) return;
+  playing.pieces.push(Uint8Array.from(atob(piece.data), (c) => c.charCodeAt(0)));
+  if (!piece.last) return;
+  if (playing.url) URL.revokeObjectURL(playing.url);
+  playing.url = URL.createObjectURL(new Blob(playing.pieces, { type: 'video/mp4' }));
+  playing.pieces = [];
+  $('tv-video').src = playing.url;
+  $('tv-video').hidden = false;
+  $('tv-video').play()?.catch(() => {}); // the controls are there if autoplay is refused
+  $('tv-video').focus();
+}
 
 function renderTV() {
   const row = onScreen(rows, picked);
@@ -60,12 +122,18 @@ function makeCard(id) {
   el.innerHTML = `<button class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
     <div class="label"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p></div>
     <div class="window" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i class="reel left"></i><i class="reel right"></i></div>
-    <p class="note"></p><button class="retry">Try again</button>`;
-  el.querySelector('.thumb').addEventListener('click', () => { picked = id; render(); });
+    <p class="note"></p><button class="watch">▶ Watch</button><button class="retry">Try again</button>`;
+  el.querySelector('.thumb').addEventListener('click', () => {
+    if (rows.get(id).files?.length) return watch(id);
+    stopPlaying();
+    picked = id;
+    render();
+  });
+  el.querySelector('.watch').addEventListener('click', () => watch(id));
   el.querySelector('.retry').addEventListener('click', () => {
     el.querySelector('.thumb').focus(); // the button is about to disappear
     const { url } = rows.get(id);
-    start([{ id, url }]);
+    start([{ id, url, name: names[id] }]);
   });
   return el;
 }
@@ -92,7 +160,7 @@ function render() {
     const thumbnail = safeThumbnail(info.thumbnail);
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
-    find('.thumb').setAttribute('aria-label', `Show ${name} on the TV`);
+    find('.thumb').setAttribute('aria-label', `${done ? 'Watch' : 'Show'} ${name} on the TV`);
     find('.thumb').setAttribute('aria-pressed', String(r.id === picked));
     find('.sticker').textContent = { downloading: 'recording', saved: 'saved', skipped: 'already taped', failed: 'no luck' }[r.state] ?? '';
     find('.length').textContent = clock(info.duration_string);
@@ -103,6 +171,8 @@ function render() {
     find('.window').setAttribute('aria-valuenow', progress);
     find('.note').textContent = describe(r);
     find('.retry').hidden = r.state !== 'failed';
+    find('.watch').hidden = !(done && r.files?.length);
+    find('.watch').setAttribute('aria-label', `Watch ${name} on the TV`);
     find('.retry').setAttribute('aria-label', `Try ${name} again`);
   }
   renderTV();
@@ -123,6 +193,7 @@ function finishBatch() {
 }
 
 function updateButton() {
+  renderNames();
   const n = toQueue(parseLinks($('links').value), rows).length;
   const verb = isBusy(rows) ? 'Add' : 'Download';
   $('go').disabled = !n;
@@ -132,6 +203,7 @@ function updateButton() {
 function start(items) {
   for (const { id, url } of items) {
     rows.set(id, { id, url, state: 'queued' });
+    if (playing?.id === id) stopPlaying();
     batch.set(id, rows.get(id));
   }
   render();
@@ -148,7 +220,9 @@ function submit() {
   $('links').value = '';
   $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
   picked = null;
-  start(items);
+  stopPlaying();
+  start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
+  updateButton();
 }
 
 function connect() {
@@ -161,6 +235,7 @@ function connect() {
       $('notice').textContent = setupProblem;
       return;
     }
+    if (msg.type === 'chunk') return receive(msg);
     if (msg.type === 'notice') {
       $('notice').textContent = msg.error;
       return;
@@ -210,6 +285,7 @@ $('open').addEventListener('click', () => {
 $('clear').addEventListener('click', () => {
   rows = new Map([...rows].filter(([, r]) => r.state === 'queued' || r.state === 'downloading'));
   picked = null;
+  if (playing && !rows.has(playing.id)) stopPlaying();
   render();
   $('links').focus();
 });
@@ -217,6 +293,10 @@ $('effects').addEventListener('click', () => {
   calm = !calm;
   chrome.storage.local.set({ calm });
   showEffects();
+});
+// A post with several videos plays them one after another.
+$('tv-video').addEventListener('ended', () => {
+  if (playing && playing.index + 1 < playing.files.length) load(playing.index + 1);
 });
 $('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
 chrome.storage.local.get(['useCookies', 'calm'], (s) => {

@@ -1,4 +1,4 @@
-import io, json, os, re, signal, struct, subprocess, sys, tempfile, time, unittest
+import base64, io, json, os, re, signal, struct, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
@@ -42,6 +42,11 @@ if url.endswith('/12'):
     sys.exit('ERROR: [twitter] 12: Read timed out.')
 if url.endswith('/13'):
     print(sys.argv[[i for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('before_dl:')][0] + 1].split(':', 1)[1].split(' ')[0] + ' [1]', flush=True); finished(out + '/z.mp4'); sys.exit()
+if url.split('/')[-1].startswith('77'):
+    names = ['v #1.mp4', 'v #2.mp4'] if url.endswith('/772') else ['v.mp4']
+    for n in names:
+        path = os.path.join(out, url.split('/')[-1] + ' ' + n); os.makedirs(out, exist_ok=True); open(path, 'w').write(url); finished(path)
+    sys.exit()
 if url.endswith('/16'):
     finished(out + '/q.mp4')
     sys.exit('ERROR: HTTP Error 404: Not Found\\n[download] Title does not pass filter (!is_live), skipping ..')
@@ -277,6 +282,60 @@ class HostProcessTest(unittest.TestCase):
             done += read_message(self.p.stdout)['state'] == 'saved'
         with open(self.log + '.times') as f:
             self.assertEqual(f.read().split(), ['start', 'end', 'start', 'end'])
+
+    def named(self, post, name):
+        write_message(self.p.stdin, {'type': 'download', 'items': [{'id': post, 'url': 'https://x.com/a/status/' + post, 'name': name}]})
+        return self.finish()[-1]
+
+    def test_a_chosen_name_is_used(self):
+        last = self.named('771', 'Lagos sunset')
+        self.assertEqual([os.path.basename(f) for f in last['files']], ['Lagos sunset.mp4'])
+        self.assertTrue(os.path.exists(last['files'][0]))
+
+    def test_several_videos_are_numbered(self):
+        last = self.named('772', 'match')
+        self.assertEqual([os.path.basename(f) for f in last['files']], ['match #1.mp4', 'match #2.mp4'])
+
+    def test_a_taken_name_never_overwrites(self):
+        first = self.named('771', 'same')['files'][0]
+        second = self.named('773', 'same')['files'][0]
+        self.assertEqual(os.path.basename(second), 'same (2).mp4')
+        with open(first) as f:
+            self.assertTrue(f.read().endswith('/771'))
+
+    def test_a_name_cannot_leave_the_folder(self):
+        out = os.path.join(self.tmp.name, 'out')
+        for bad in ('../../escape', '/etc/passwd', '.hidden', 'a\x00b', 'x' * 400, '%(id)s'):
+            path = self.named('771', bad)['files'][0]
+            self.assertEqual(os.path.dirname(path), out, bad)
+            self.assertFalse(os.path.basename(path).startswith('.'), bad)
+
+    def read_back(self, name):
+        write_message(self.p.stdin, {'type': 'read', 'name': name, 'token': 7})
+        data = b''
+        while True:
+            m = read_message(self.p.stdout)
+            if m['type'] != 'chunk':
+                return m
+            self.assertEqual(m['token'], 7)
+            data += base64.b64decode(m['data'])
+            if m['last']:
+                return data
+
+    def test_a_saved_video_is_sent_back_in_pieces(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        content = os.urandom(1_300_000)
+        with open(os.path.join(out, 'big.mp4'), 'wb') as f:
+            f.write(content)
+        self.assertEqual(self.read_back('big.mp4'), content)
+
+    def test_only_videos_in_the_folder_can_be_read(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
+        secret = os.path.join(self.tmp.name, 'secret.mp4'); open(secret, 'w').write('no')
+        os.symlink(secret, os.path.join(out, 'link.mp4'))
+        open(os.path.join(out, 'notes.txt'), 'w').write('no')
+        for name in ('../secret.mp4', secret, 'link.mp4', 'notes.txt', 'gone.mp4', None):
+            self.assertEqual(self.read_back(name)['type'], 'notice', name)
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')
