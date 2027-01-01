@@ -53,3 +53,12 @@ Other people should be able to use this, so the installer no longer needs Homebr
 yt-dlp used to read Chrome's cookie store itself. On a Mac that asked for the keychain password once per video, and on Windows it cannot work, because Chrome encrypts the store for itself only. Now the extension passes the cookies along.
 - `cookies` and the site permissions are optional: Chrome asks when the login is switched on, and they are given back when it is switched off.
 - Only the cookies of the post's own site reach yt-dlp, in a file only the user can read. It is deleted after each video, when the helper stops, and on the next start after a crash.
+
+## Added 2027-01-01: Windows and Linux
+The same extension and helper now run on Windows 10 and 11 and on Linux.
+- The helper stays one file. How yt-dlp is found and stopped, how files are locked and opened, and where downloads go are the only parts that differ.
+- On Windows the helper joins a job that ends everything in it, so yt-dlp and ffmpeg stop when the tab closes, even if the helper crashes.
+- Videos go to the person's real Downloads folder, which may have been moved (Windows, often into OneDrive) or have a name in their own language (Linux).
+- Names reserved by Windows, and dots or spaces at the ends of a name, are changed on every system. `< > " | ? *` are dropped on Windows only, because people do use them on a Mac.
+- `install.ps1` follows `install.sh`, for the PowerShell that comes with Windows, without administrator rights.
+- GitHub tests every pull request on real Linux and Windows machines, including one real install that Chrome itself starts. The sites are not contacted: they turn data centres away.
