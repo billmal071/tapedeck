@@ -11,7 +11,7 @@ For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is neede
    - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first.
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
-To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If an update fails or you stop it, the version you had keeps working.
+To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If the installer fails or you stop it, the helper you had stays as it was: run the installer again when you can.
 
 To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's. Your videos stay in Downloads.
 - **Mac:** in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck`.
@@ -26,7 +26,7 @@ Type a name under the paste box to choose the file name. A post you already save
 **Use my Chrome login** is for private or age-restricted posts. It lets `yt-dlp` read your Chrome cookies on this computer; macOS may ask you to allow it.
 
 ## If downloads start failing
-The sites change often, and yt-dlp follows them. Run the installer again to get the latest one.
+The sites change often, and yt-dlp follows them. Run the installer again (step 2 above) to get the latest one.
 
 ## What works
 Posts on X, videos on TikTok (short links too), and posts and reels on Instagram. Not profiles, stories, live broadcasts or photo slideshows, and not Instagram's `/share/` links: open those first and copy the address.
