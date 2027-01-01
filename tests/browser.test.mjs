@@ -49,7 +49,7 @@ const box = (selector) => run(`
 before(async () => {
   if (!CHROME) return;
   profile = mkdtempSync(join(tmpdir(), 'xvs-chrome-'));
-  chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await wait(50);
   await wait(100);
