@@ -1,0 +1,40 @@
+name: Temporary proof
+on:
+  push:
+    branches: [feat/windows-linux]
+permissions:
+  contents: read
+jobs:
+  broken-on-purpose:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.13' }
+      - run: python -X utf8 tests/mutations.py
+  debian-and-snap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Debian without ps
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" debian:stable-slim bash -euc '
+            apt-get -qq update >/dev/null; apt-get -qq install -y wget ca-certificates >/dev/null 2>&1
+            if command -v ps; then exit 1; fi
+            useradd -m person; su person -c "mkdir -p ~/snap/chromium"
+            for n in 1 2; do su person -c "bash /repo/helper/install.sh"; echo "exit $?"; done
+            printf "\x10\x00\x00\x00{\"type\": \"ping\"}" | su person -c /home/person/.local/share/tape-deck/run.sh | tail -c +5'
+      - name: Snap Chromium
+        if: ${{ !cancelled() }}
+        run: |
+          sudo snap install chromium
+          timeout 60 snap run chromium --headless --no-sandbox --dump-dom about:blank | head -c 200 || true
+          ls -d ~/snap/chromium; ls -d ~/.config/chromium || true
+          bash helper/install.sh
+          echo "outside:"; printf '\x10\x00\x00\x00{"type": "ping"}' | ~/.local/share/tape-deck/run.sh | tail -c +5; echo
+          echo "inside the snap:"; snap run --shell chromium -c "ls -l $HOME/.local/share/tape-deck/run.sh; $HOME/.local/share/tape-deck/run.sh < /dev/null; echo exit \$?" || true
