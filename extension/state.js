@@ -16,5 +16,18 @@ export function describe({ state, percent = 0, part = 1, files = [], error }) {
   if (state === 'downloading') return `Downloading ${part > 1 ? `part ${part}: ` : ''}${Math.round(percent)}%`;
   if (state === 'failed') return error;
   const label = state === 'skipped' ? 'Already saved' : 'Saved';
-  return `${label}${files.length > 1 ? ` ${files.length} videos` : ''}: ${files.join(', ')}`;
+  const names = files.map((f) => f.split('/').pop()).join(', ');
+  return files.length > 1 ? `${label} ${files.length} videos: ${names}` : `${label} as ${names}`;
+}
+
+export const safeThumbnail = (url) => (url?.startsWith('https://pbs.twimg.com/') ? url : '');
+
+export const postText = (text = '') => text.replace(/(\s*https:\/\/t\.co\/\w+)+\s*$/, '').trim();
+
+export function summary(rows) {
+  if (!rows.size) return '';
+  const all = [...rows.values()];
+  const saved = all.filter((r) => r.state === 'saved' || r.state === 'skipped').length;
+  const failed = all.filter((r) => r.state === 'failed').length;
+  return `${saved} of ${all.length} saved${failed ? `, ${failed} failed` : ''}`;
 }

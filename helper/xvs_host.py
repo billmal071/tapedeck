@@ -19,12 +19,18 @@ def valid_url(url):
 def build_args(url, out_dir, use_cookies):
     args = ['yt-dlp', '--ignore-config', '--no-quiet', '--newline', '--no-simulate',
             '--progress-template', 'download:XVS %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
+            '--print', 'before_dl:XVSINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
             '--print', 'after_move:XVSFILE %(filepath)s',
-            '--use-extractors', 'twitter,twitter:.*',  # never follow a post's links off X
+            '--use-extractors', 'twitter,twitter:(?!shortener).*',  # never follow a post's links off X
             '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', TEMPLATE]
     if use_cookies:
         args += ['--cookies-from-browser', 'chrome']
     return args + ['--', url]
+
+
+def trim(info):
+    keys = ('uploader', 'uploader_id', 'description', 'thumbnail', 'duration_string')
+    return {k: info[k] for k in keys if info.get(k)}
 
 
 def classify(output):
@@ -97,6 +103,11 @@ def download(item, out_dir, use_cookies):
                 part, key, best = part + 1, current, 0.0
             best = max(best, percent)
             status('downloading', part=part, percent=best)
+        elif line.startswith('XVSINFO '):
+            try:
+                status('downloading', info=trim(json.loads(line[8:])))
+            except ValueError:
+                pass
         elif line.startswith('XVSFILE '):
             files.append(line[8:])
         else:
@@ -106,7 +117,8 @@ def download(item, out_dir, use_cookies):
     code = proc.wait()
     with proc_lock:
         running.discard(proc)
-    if code == 0 and files:
+    # A quoted video can be saved while the post's own link card, which we do not follow, errors.
+    if files and (code == 0 or classify('\n'.join(log)) == 'No video in this post'):
         status('skipped' if already.issuperset(files) else 'saved', files=files)
     else:
         error = classify('\n'.join(log))

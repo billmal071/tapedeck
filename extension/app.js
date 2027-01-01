@@ -1,5 +1,5 @@
 import { parseLinks } from './links.js';
-import { applyStatus, describe, disconnectNotice, isBusy } from './state.js';
+import { applyStatus, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
@@ -8,22 +8,63 @@ let rows = new Map();
 let port = null;
 let setupProblem = '';
 
+const cards = new Map();
+
+function makeCard(row) {
+  const el = document.createElement('li');
+  el.innerHTML = `<div class="thumb"><img alt="" hidden><div class="veil"></div><span class="length"></span></div>
+    <div class="body"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p>
+    <p class="note"></p><button class="retry">Try again</button></div>`;
+  el.querySelector('.retry').addEventListener('click', () => {
+    const { id, url } = rows.get(row.id);
+    rows.set(id, { id, url, state: 'queued' });
+    render();
+    download([{ id, url }]);
+  });
+  return el;
+}
+
+// Cards are updated in place so thumbnails do not reload on every progress tick.
 function render() {
-  $('rows').replaceChildren(...[...rows.values()].map((r) => {
-    const li = document.createElement('li');
-    li.className = r.state;
-    li.textContent = r.url;
-    const note = document.createElement('small');
-    note.textContent = describe(r);
-    li.append(note);
-    if (r.state === 'downloading') {
-      const bar = document.createElement('progress');
-      Object.assign(bar, { max: 100, value: r.percent ?? 0 });
-      li.append(bar);
+  for (const [id, el] of cards) {
+    if (!rows.has(id)) { el.remove(); cards.delete(id); }
+  }
+  for (const r of rows.values()) {
+    if (!cards.has(r.id)) {
+      cards.set(r.id, makeCard(r));
+      $('rows').append(cards.get(r.id));
     }
-    return li;
-  }));
-  $('go').disabled = isBusy(rows);
+    const el = cards.get(r.id);
+    const find = (selector) => el.querySelector(selector);
+    const info = r.info ?? {};
+    const handle = info.uploader_id ?? new URL(r.url).pathname.split('/')[1];
+    el.className = r.state;
+    const thumbnail = safeThumbnail(info.thumbnail);
+    if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
+    find('img').hidden = !thumbnail;
+    find('.thumb').style.setProperty('--p', `${r.state === 'downloading' ? r.percent ?? 0 : 0}%`);
+    find('.length').textContent = info.duration_string ?? '';
+    find('.who').textContent = info.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
+    find('.who').href = r.url;
+    find('.text').textContent = postText(info.description);
+    find('.note').textContent = describe(r);
+    find('.retry').hidden = r.state !== 'failed';
+  }
+  $('summary').textContent = summary(rows);
+  $('empty').hidden = rows.size > 0;
+  updateButton();
+}
+
+function updateButton() {
+  const n = parseLinks($('links').value).length;
+  const busy = isBusy(rows);
+  $('go').disabled = busy || !n;
+  $('go').textContent = busy ? 'Downloading' : n > 1 ? `Download ${n} videos` : n ? 'Download video' : 'Download';
+}
+
+function download(items) {
+  if (!port) connect();
+  port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
 }
 
 function connect() {
@@ -53,17 +94,22 @@ function connect() {
   port.postMessage({ type: 'ping' });
 }
 
+$('links').addEventListener('input', () => {
+  const text = $('links').value.trim();
+  $('notice').textContent = text && !parseLinks(text).length
+    ? 'No X post links found. A link looks like https://x.com/name/status/123'
+    : setupProblem;
+  updateButton();
+});
+
 $('go').addEventListener('click', () => {
   const items = parseLinks($('links').value);
-  if (!items.length) {
-    $('notice').textContent = 'No X post links found. A link looks like https://x.com/name/status/123';
-    return;
-  }
   $('notice').textContent = setupProblem;
   rows = new Map(items.map((i) => [i.id, { ...i, state: 'queued' }]));
+  cards.clear();
+  $('rows').replaceChildren();
   render();
-  if (!port) connect();
-  port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
+  download(items);
 });
 
 $('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));

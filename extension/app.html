@@ -4,32 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>X Video Saver</title>
-  <style>
-    :root { color-scheme: light dark; --accent: #1d6fd6; --line: #8885; --muted: #888; }
-    body { max-width: 640px; margin: 40px auto; padding: 0 16px; font: 15px/1.5 system-ui, sans-serif; }
-    h1 { font-size: 22px; margin: 0 0 16px; }
-    textarea { width: 100%; box-sizing: border-box; min-height: 130px; padding: 10px; font: inherit; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
-    .bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; margin: 12px 0; }
-    button { font: 600 15px system-ui, sans-serif; padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
-    button:disabled { opacity: .5; cursor: default; }
-    #notice { color: #d9480f; }
-    ul { list-style: none; padding: 0; }
-    li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-    li small { display: block; color: var(--muted); }
-    li.failed small { color: #d9480f; }
-    progress { width: 100%; height: 6px; accent-color: var(--accent); }
-  </style>
+  <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <h1>X Video Saver</h1>
-  <label for="links">Post links, one per line</label>
-  <textarea id="links" placeholder="https://x.com/name/status/123"></textarea>
-  <div class="bar">
-    <label><input type="checkbox" id="cookies"> Use my Chrome login</label>
-    <button id="go">Download all</button>
-  </div>
-  <p id="notice" role="status"></p>
-  <ul id="rows"></ul>
+  <aside>
+    <h1>X Video Saver</h1>
+    <label for="links">Post links</label>
+    <textarea id="links" spellcheck="false" placeholder="https://x.com/name/status/123&#10;One per line, or paste a whole message"></textarea>
+    <button id="go" disabled>Download</button>
+    <label class="login">
+      <input type="checkbox" id="cookies" role="switch">
+      <span>Use my Chrome login<small>For private or age-restricted posts</small></span>
+    </label>
+    <p id="notice" role="alert"></p>
+    <p class="where">Videos go to Downloads / X Videos. Keep this tab open until they finish.</p>
+  </aside>
+  <main>
+    <p id="summary" role="status"></p>
+    <div id="empty">
+      <div class="frame" aria-hidden="true"></div>
+      <h2>Nothing queued</h2>
+      <p>On X, use Share, then Copy link. Paste as many as you like on the left.</p>
+    </div>
+    <ul id="rows"></ul>
+  </main>
   <script type="module" src="app.js"></script>
 </body>
 </html>

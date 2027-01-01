@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStatus, describe, disconnectNotice, isBusy } from '../extension/state.js';
+import { applyStatus, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
 
 const rows = () => new Map([['1', { id: '1', url: 'u1', state: 'queued' }], ['2', { id: '2', url: 'u2', state: 'queued' }]]);
 
@@ -21,10 +21,26 @@ test('a helper that stops is not reported as missing', () => {
   assert.match(disconnectNotice(true), /stopped/);
   assert.match(disconnectNotice(false), /install\.sh/);
 });
-test('a row names every saved video and the part being downloaded', () => {
-  assert.equal(describe({ state: 'saved', files: ['/d/a.mp4'] }), 'Saved: /d/a.mp4');
-  assert.equal(describe({ state: 'saved', files: ['/d/a #1.mp4', '/d/a #2.mp4'] }), 'Saved 2 videos: /d/a #1.mp4, /d/a #2.mp4');
-  assert.equal(describe({ state: 'skipped', files: ['/d/a.mp4'] }), 'Already saved: /d/a.mp4');
+test('a card says what happened in a few words', () => {
+  assert.equal(describe({ state: 'saved', files: ['/d/a.mp4'] }), 'Saved as a.mp4');
+  assert.equal(describe({ state: 'saved', files: ['/d/a #1.mp4', '/d/a #2.mp4'] }), 'Saved 2 videos: a #1.mp4, a #2.mp4');
+  assert.equal(describe({ state: 'skipped', files: ['/d/a.mp4'] }), 'Already saved as a.mp4');
   assert.equal(describe({ state: 'downloading', part: 1, percent: 40.4 }), 'Downloading 40%');
   assert.equal(describe({ state: 'downloading', part: 2, percent: 10 }), 'Downloading part 2: 10%');
+});
+test('only thumbnails from X are loaded', () => {
+  assert.equal(safeThumbnail('https://pbs.twimg.com/a.jpg'), 'https://pbs.twimg.com/a.jpg');
+  for (const bad of ['https://evil.com/a.jpg', 'http://pbs.twimg.com/a.jpg', 'https://pbs.twimg.com.evil.com/a', undefined]) {
+    assert.equal(safeThumbnail(bad), '');
+  }
+});
+test('post text loses its trailing short links', () => {
+  assert.equal(postText('Look at this https://t.co/abc https://t.co/def'), 'Look at this');
+  assert.equal(postText(undefined), '');
+});
+test('the summary counts what is left and what failed', () => {
+  const rows = (...s) => new Map(s.map((state, i) => [String(i), { state }]));
+  assert.equal(summary(rows()), '');
+  assert.equal(summary(rows('saved', 'downloading', 'queued')), '1 of 3 saved');
+  assert.equal(summary(rows('saved', 'skipped', 'failed')), '2 of 3 saved, 1 failed');
 });

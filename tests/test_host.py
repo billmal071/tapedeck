@@ -11,9 +11,13 @@ url = sys.argv[-1]
 out = sys.argv[sys.argv.index('-P') + 1]
 arg = lambda name: sys.argv[sys.argv.index(name) + 1]
 prog = arg('--progress-template').split(':', 1)[1]
-done = arg('--print').split(':', 1)[1]
+done = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('after_move:')][0].split(':', 1)[1]
 def progress(pct, fmt):
     print(prog.replace('%(progress._percent_str)s', pct).replace('%(info.id)s', 'v').replace('%(info.format_id)s', fmt), flush=True)
+for i, a in enumerate(sys.argv):
+    if a == '--print' and sys.argv[i + 1].startswith('before_dl:') and url.endswith('/8'):
+        print(sys.argv[i + 1].split(':', 1)[1].replace('%(.{uploader,uploader_id,description,thumbnail,duration_string})j',
+              '{"uploader": "A", "uploader_id": "a", "description": "hello https://t.co/x", "thumbnail": "https://pbs.twimg.com/t.jpg", "duration_string": "0:12", "other": 1}'), flush=True)
 def finished(path):
     print(done.replace('%(filepath)s', path), flush=True)
 open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
@@ -25,6 +29,8 @@ if url.split('/')[-1].startswith('4'):
     open(os.environ['FAKE_PID'], 'w').write(str(os.getpid())); time.sleep(30)
 if url.endswith('/5'):
     print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); finished(out + '/r.mp4'); sys.exit()
+if url.endswith('/9'):
+    finished(out + '/q - 1.mp4'); sys.exit('ERROR: No suitable extractor found for URL https://e.com')
 if url.endswith('/6'):
     finished(out + '/half.mp4'); sys.exit('ERROR: merge failed')
 if url.endswith('/7'):
@@ -74,7 +80,7 @@ class UnitTest(unittest.TestCase):
 
     def test_stays_on_x(self):
         a = build_args('https://x.com/a/status/1', '/tmp/o', False)
-        self.assertEqual(a[a.index('--use-extractors') + 1], 'twitter,twitter:.*')
+        self.assertEqual(a[a.index('--use-extractors') + 1], 'twitter,twitter:(?!shortener).*')
         self.assertEqual(classify('ERROR: No suitable extractor found for URL https://e.com'), 'No video in this post')
 
     def test_a_second_signal_during_shutdown_does_not_hang(self):
@@ -131,6 +137,16 @@ class HostProcessTest(unittest.TestCase):
         write_message(self.p.stdin, {'type': 'download', 'useCookies': True,
                                      'items': [{'id': '0', 'url': 'https://x.com/a/status/2'}]})
         self.assertEqual(self.finish()[-1]['error'], 'No video in this post')
+
+    def test_post_details_are_sent_for_the_card(self):
+        self.send('https://x.com/a/status/8')
+        infos = [m['info'] for m in self.finish() if 'info' in m]
+        self.assertEqual(infos, [{'uploader': 'A', 'uploader_id': 'a', 'description': 'hello https://t.co/x',
+                                  'thumbnail': 'https://pbs.twimg.com/t.jpg', 'duration_string': '0:12'}])
+
+    def test_saved_video_with_an_unfollowed_card_link_counts_as_saved(self):
+        self.send('https://x.com/a/status/9')
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')
