@@ -89,7 +89,7 @@ def open_ours(path, flags):
             raise OSError('a link')
     except FileNotFoundError:
         pass
-    return os.open(path, flags | os.O_BINARY, 0o600)
+    return os.open(path, flags, 0o600)
 
 
 def downloads_folder():

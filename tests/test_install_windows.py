@@ -155,7 +155,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         return done.stderr
 
     def files(self):
-        return sorted(os.path.relpath(os.path.join(d, n), self.app) for d, _, names in os.walk(self.app) for n in names)
+        return sorted(os.path.relpath(os.path.join(d, n), self.app) for d, folders, names in os.walk(self.app) for n in folders + names)
 
     def nothing_was_made(self):
         # PowerShell keeps a folder of its own there.
@@ -243,7 +243,10 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.ping(running)
         self.install()
         self.assertEqual(self.ping(running)['type'], 'ready')
+        with open(os.path.join(self.app, 'run.bat'), 'a') as f:
+            f.write('echo> "%~dp0read-on"\n')
         self.stop(running)
+        self.assertNotIn('read-on', os.listdir(self.app))
         self.works()
 
     def test_two_copies_take_turns_with_one_post(self):
