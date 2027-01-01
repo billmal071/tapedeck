@@ -53,7 +53,7 @@ class SiteTest(unittest.TestCase):
 
 
 class Server(http.server.ThreadingHTTPServer):
-    pass
+    request_queue_size = 128  # Python 3.13 has 5, too few for Chrome: Windows refuses the rest, and others leave them waiting
 
 
 class WithSteps(http.server.SimpleHTTPRequestHandler):
@@ -114,7 +114,7 @@ class InChromeTest(unittest.TestCase):
 
     def test_the_server_turns_nobody_away_while_it_is_busy(self):
         with Server(('127.0.0.1', 0), WithSteps) as server:
-            for _ in range(40):  # Chrome opens several at once, for the page and for the demo inside it
+            for _ in range(40):
                 self.addCleanup(socket.create_connection(server.server_address, timeout=5).close)
 
     def test_the_demo_saves_its_three_tapes_and_plays_one(self):
