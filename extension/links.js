@@ -7,3 +7,6 @@ export function parseLinks(text) {
   }
   return [...posts.values()];
 }
+
+export const otherLinks = (text) =>
+  (text.match(/https?:\/\/\S+/gi) ?? []).filter((link) => !parseLinks(link).length).length;

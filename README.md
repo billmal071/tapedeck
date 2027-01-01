@@ -17,3 +17,6 @@ X changes often. Run `brew upgrade yt-dlp`.
 
 ## Tests
 `node --test tests/*.mjs` and `python3 -m unittest discover tests`
+
+## Notifications
+Chrome shows one when a batch finishes. If none appears, allow notifications for Chrome in macOS System Settings.

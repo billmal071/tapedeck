@@ -2,7 +2,10 @@ export function applyStatus(rows, { id, type, ...change }) {
   const next = new Map(rows);
   const row = next.get(id);
   // A post with several videos reports each one; the card keeps the first.
-  if (row) next.set(id, { ...row, ...change, ...(row.info && { info: row.info }) });
+  if (row) {
+    const { retrying, ...kept } = row;
+    next.set(id, { ...kept, ...change, ...(row.info && { info: row.info }) });
+  }
   return next;
 }
 
@@ -13,8 +16,9 @@ export const disconnectNotice = (wasReady) =>
     ? 'The helper stopped. Press Download to try again.'
     : 'The helper is not set up. Run helper/install.sh, then reload this page.';
 
-export function describe({ state, percent = 0, part = 1, files = [], error }) {
+export function describe({ state, percent = 0, part = 1, files = [], error, retrying }) {
   if (state === 'queued') return 'Waiting';
+  if (state === 'downloading' && retrying) return 'Connection problem, trying again';
   if (state === 'downloading') return `Downloading ${part > 1 ? `part ${part}: ` : ''}${Math.round(percent)}%`;
   if (state === 'failed') return error;
   const label = state === 'skipped' ? 'Already saved' : 'Saved';
@@ -56,3 +60,19 @@ export function osd(row) {
     failed: ['⏏ EJECT', 'no video'],
   }[row.state];
 }
+
+const count = (rows, ...states) => [...rows.values()].filter((r) => states.includes(r.state)).length;
+const videos = (n) => `${n} video${n === 1 ? '' : 's'}`;
+
+export function batchNews(rows) {
+  const saved = count(rows, 'saved', 'skipped');
+  const failed = count(rows, 'failed');
+  if (!saved) return `${videos(failed)} failed`;
+  return `${videos(saved)} saved${failed ? `, ${failed} failed` : ''}`;
+}
+
+export const tabTitle = (rows) =>
+  `${isBusy(rows) ? `(${rows.size - count(rows, 'queued', 'downloading')}/${rows.size}) ` : ''}X Video Saver`;
+
+export const toQueue = (items, rows) =>
+  items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));

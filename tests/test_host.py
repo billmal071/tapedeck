@@ -33,6 +33,15 @@ if url.endswith('/9'):
     finished(out + '/q - 1.mp4'); sys.exit('ERROR: No suitable extractor found for URL https://e.com')
 if url.endswith('/10'):
     finished(out + '/q - 2.mp4'); sys.exit('ERROR: HTTP Error 404: Not Found\\nERROR: No suitable extractor found for URL https://e.com')
+tries = open(os.environ['FAKE_LOG']).read().split().count(url)
+if url.endswith('/11') and tries == 1:
+    finished(out + '/one.mp4'); sys.exit('ERROR: Unable to download video data: HTTP Error 503: Unavailable')
+if url.endswith('/11'):
+    print('[download] ' + out + '/one.mp4 has already been downloaded'); finished(out + '/one.mp4'); sys.exit()
+if url.endswith('/12'):
+    sys.exit('ERROR: [twitter] 12: Read timed out.')
+if url.endswith('/13'):
+    print(sys.argv[[i for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('before_dl:')][0] + 1].split(':', 1)[1].split(' ')[0] + ' [1]', flush=True); finished(out + '/z.mp4'); sys.exit()
 if url.endswith('/6'):
     finished(out + '/half.mp4'); sys.exit('ERROR: merge failed')
 if url.endswith('/7'):
@@ -99,6 +108,8 @@ class HostProcessTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
         fake = os.path.join(t, 'yt-dlp'); open(fake, 'w').write(FAKE); os.chmod(fake, 0o755)
         self.log, self.pid = os.path.join(t, 'log'), os.path.join(t, 'pid')
+        for name in ('open', 'xdg-open'):
+            path = os.path.join(t, name); open(path, 'w').write('#!/bin/sh\necho "$1" > "$FAKE_LOG.opened"\n'); os.chmod(path, 0o755)
         env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
                    FAKE_LOG=self.log, FAKE_PID=self.pid)
         self.p = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
@@ -155,6 +166,38 @@ class HostProcessTest(unittest.TestCase):
         last = self.finish()[-1]
         self.assertEqual(last['state'], 'failed')
         self.assertIn('HTTP Error 404', last['error'])
+
+    def attempts(self, n):
+        return open(self.log).read().split().count('https://x.com/a/status/%d' % n)
+
+    def test_a_dropped_connection_is_tried_once_more(self):
+        self.send('https://x.com/a/status/11')
+        seen = self.finish()
+        self.assertTrue(any(m.get('retrying') for m in seen))
+        self.assertEqual(seen[-1]['state'], 'saved')  # not "already taped": this batch saved it
+        self.assertEqual(self.attempts(11), 2)
+
+    def test_retry_gives_up_after_one_more_try(self):
+        self.send('https://x.com/a/status/12')
+        self.assertEqual(self.finish()[-1]['state'], 'failed')
+        self.assertEqual(self.attempts(12), 2)
+
+    def test_a_post_with_no_video_is_not_retried(self):
+        self.send('https://x.com/a/status/2')
+        self.finish()
+        self.assertEqual(self.attempts(2), 1)
+
+    def test_an_unexpected_error_fails_the_row_instead_of_hanging(self):
+        write_message(self.p.stdin, {'type': 'download', 'items': [{'id': '0', 'url': 'https://x.com/a/status/13'}]})
+        self.assertEqual(self.finish()[-1]['state'], 'failed')
+
+    def test_open_shows_only_the_videos_folder(self):
+        write_message(self.p.stdin, {'type': 'open', 'path': '/etc'})
+        for _ in range(100):
+            if os.path.exists(self.log + '.opened') and open(self.log + '.opened').read():
+                break
+            time.sleep(0.05)
+        self.assertEqual(open(self.log + '.opened').read().strip(), os.path.join(self.tmp.name, 'out'))
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')

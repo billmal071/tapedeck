@@ -1,15 +1,21 @@
-import { parseLinks } from './links.js';
-import { applyStatus, clock, describe, onScreen, osd, disconnectNotice, isBusy, postText, safeThumbnail, summary } from './state.js';
+import { otherLinks, parseLinks } from './links.js';
+import { applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
 const $ = (id) => document.getElementById(id);
+const cards = new Map();
+const batch = new Set(); // ids asked for since the queue was last empty
 let rows = new Map();
 let port = null;
 let setupProblem = '';
-
-const cards = new Map();
 let picked = null;
+let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const nameOf = (r) => {
+  const handle = r.info?.uploader_id ?? new URL(r.url).pathname.split('/')[1];
+  return r.info?.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
+};
 
 function renderTV() {
   const row = onScreen(rows, picked);
@@ -38,23 +44,24 @@ function snow() {
   }
   context.putImageData(frame, 0, 0);
 }
-snow();
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  setInterval(() => { if ($('tv-picture').hidden) snow(); }, 80);
+
+function showEffects() {
+  document.documentElement.classList.toggle('calm', calm);
+  $('effects').setAttribute('aria-pressed', String(!calm));
+  $('effects').textContent = calm ? 'Screen effects off' : 'Screen effects on';
 }
 
-function makeCard(row) {
+function makeCard(id) {
   const el = document.createElement('li');
-  el.innerHTML = `<button class="thumb" title="Show on the TV"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
+  el.innerHTML = `<button class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
     <div class="label"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p></div>
-    <div class="window" aria-hidden="true"><i class="reel left"></i><i class="reel right"></i></div>
+    <div class="window" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i class="reel left"></i><i class="reel right"></i></div>
     <p class="note"></p><button class="retry">Try again</button>`;
-  el.querySelector('.thumb').addEventListener('click', () => { picked = row.id; render(); });
+  el.querySelector('.thumb').addEventListener('click', () => { picked = id; render(); });
   el.querySelector('.retry').addEventListener('click', () => {
-    const { id, url } = rows.get(row.id);
-    rows.set(id, { id, url, state: 'queued' });
-    render();
-    download([{ id, url }]);
+    el.querySelector('.thumb').focus(); // the button is about to disappear
+    const { url } = rows.get(id);
+    start([{ id, url }]);
   });
   return el;
 }
@@ -66,44 +73,77 @@ function render() {
   }
   for (const r of rows.values()) {
     if (!cards.has(r.id)) {
-      cards.set(r.id, makeCard(r));
+      cards.set(r.id, makeCard(r.id));
       $('rows').append(cards.get(r.id));
     }
     const el = cards.get(r.id);
     const find = (selector) => el.querySelector(selector);
     const info = r.info ?? {};
-    const handle = info.uploader_id ?? new URL(r.url).pathname.split('/')[1];
+    const name = nameOf(r);
+    const done = r.state === 'saved' || r.state === 'skipped';
+    const progress = done ? 100 : Math.round(r.percent ?? 0);
     el.className = r.state;
     el.classList.toggle('picked', r.id === picked);
+    el.style.setProperty('--p', progress / 100);
     const thumbnail = safeThumbnail(info.thumbnail);
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
-    const done = r.state === 'saved' || r.state === 'skipped';
-    el.style.setProperty('--p', done ? 1 : (r.percent ?? 0) / 100);
+    find('.thumb').setAttribute('aria-label', `Show ${name} on the TV`);
+    find('.thumb').setAttribute('aria-pressed', String(r.id === picked));
     find('.sticker').textContent = { downloading: 'recording', saved: 'saved', skipped: 'already taped', failed: 'no luck' }[r.state] ?? '';
     find('.length').textContent = clock(info.duration_string);
-    find('.who').textContent = info.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
+    find('.who').textContent = name;
     find('.who').href = r.url;
     find('.text').textContent = postText(info.description);
+    find('.window').setAttribute('aria-label', `${name} download`);
+    find('.window').setAttribute('aria-valuenow', progress);
     find('.note').textContent = describe(r);
     find('.retry').hidden = r.state !== 'failed';
+    find('.retry').setAttribute('aria-label', `Try ${name} again`);
   }
   renderTV();
   $('summary').textContent = summary(rows);
   $('empty').hidden = rows.size > 0;
+  $('clear').hidden = ![...rows.values()].some((r) => ['saved', 'skipped', 'failed'].includes(r.state));
+  document.title = tabTitle(rows);
   updateButton();
+  finishBatch();
+}
+
+function finishBatch() {
+  if (!batch.size || isBusy(rows)) return;
+  const finished = new Map([...rows].filter(([id]) => batch.has(id)));
+  batch.clear();
+  chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon128.png', title: 'X Video Saver', message: batchNews(finished) });
 }
 
 function updateButton() {
-  const n = parseLinks($('links').value).length;
-  const busy = isBusy(rows);
-  $('go').disabled = busy || !n;
-  $('go').textContent = busy ? 'Downloading' : n > 1 ? `Download ${n} videos` : n ? 'Download video' : 'Download';
+  const n = toQueue(parseLinks($('links').value), rows).length;
+  const verb = isBusy(rows) ? 'Add' : 'Download';
+  $('go').disabled = !n;
+  $('go').textContent = n > 1 ? `${verb} ${n} videos` : n ? `${verb} video` : isBusy(rows) ? 'Recording' : 'Download';
 }
 
-function download(items) {
+function start(items) {
+  for (const { id, url } of items) {
+    rows.set(id, { id, url, state: 'queued' });
+    batch.add(id);
+  }
+  render();
   if (!port) connect();
   port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
+}
+
+const skippedNote = (n) => (n ? `${n} link${n > 1 ? 's' : ''} skipped. Only X post links work.` : '');
+
+function submit() {
+  const items = toQueue(parseLinks($('links').value), rows);
+  if (!items.length) return;
+  const skipped = otherLinks($('links').value);
+  $('links').value = '';
+  $('notice').textContent = skippedNote(skipped) || setupProblem;
+  picked = null;
+  start(items);
 }
 
 function connect() {
@@ -114,10 +154,11 @@ function connect() {
       ready = true;
       setupProblem = msg.ytdlp && msg.ffmpeg ? '' : SETUP;
       $('notice').textContent = setupProblem;
-    } else {
-      rows = applyStatus(rows, msg);
-      render();
+      return;
     }
+    rows = applyStatus(rows, msg);
+    if (msg.state === 'failed' && rows.has(msg.id)) $('announce').textContent = `${nameOf(rows.get(msg.id))}: ${msg.error}`;
+    render();
   });
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
@@ -135,25 +176,40 @@ function connect() {
 
 $('links').addEventListener('input', () => {
   const text = $('links').value.trim();
+  const other = otherLinks(text);
   $('notice').textContent = text && !parseLinks(text).length
     ? 'No X post links found. A link looks like https://x.com/name/status/123'
-    : setupProblem;
+    : skippedNote(other) || setupProblem;
   updateButton();
 });
-
-$('go').addEventListener('click', () => {
-  const items = parseLinks($('links').value);
-  $('notice').textContent = setupProblem;
-  rows = new Map(items.map((i) => [i.id, { ...i, state: 'queued' }]));
-  cards.clear();
-  picked = null;
-  $('rows').replaceChildren();
-  render();
-  download(items);
+$('links').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
 });
-
+$('go').addEventListener('click', submit);
+$('open').addEventListener('click', () => {
+  if (!port) connect();
+  port?.postMessage({ type: 'open' });
+});
+$('clear').addEventListener('click', () => {
+  rows = new Map([...rows].filter(([, r]) => r.state === 'queued' || r.state === 'downloading'));
+  picked = null;
+  render();
+  $('links').focus();
+});
+$('effects').addEventListener('click', () => {
+  calm = !calm;
+  chrome.storage.local.set({ calm });
+  showEffects();
+});
 $('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
-chrome.storage.local.get('useCookies', (s) => { $('cookies').checked = s.useCookies === true; });
-renderTV();
+chrome.storage.local.get(['useCookies', 'calm'], (s) => {
+  $('cookies').checked = s.useCookies === true;
+  calm = s.calm ?? calm;
+  showEffects();
+});
+snow();
+setInterval(() => { if (!calm && $('tv-picture').hidden) snow(); }, 80);
+showEffects();
+render();
 addEventListener('beforeunload', (e) => { if (isBusy(rows)) e.preventDefault(); });
 connect();

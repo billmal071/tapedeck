@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Native Messaging host for X Video Saver: runs yt-dlp for the extension."""
-import json, os, re, shutil, signal, struct, subprocess, sys, threading
+import json, os, re, shutil, signal, struct, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
 TEMPLATE = '%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s'
+
+TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
+                       r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
+RETRY_SECONDS = 2
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -72,21 +76,14 @@ def send(obj):
         pass  # the extension has gone away
 
 
-def download(item, out_dir, use_cookies):
-    def status(state, **extra):
-        send({'type': 'status', 'id': item.get('id'), 'state': state, **extra})
-
-    if not valid_url(item.get('url')):
-        return status('failed', error='Not an X post link')
+def attempt(url, out_dir, use_cookies, status):
+    """One yt-dlp run: (exit code, files, already-there paths, log), or None when shutting down."""
     with proc_lock:
         if closing:
-            return
-        try:
-            proc = subprocess.Popen(build_args(item['url'], out_dir, use_cookies), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                    errors='replace', start_new_session=True)
-        except OSError:
-            return status('failed', error='yt-dlp not found. Run helper/install.sh.')
+            return None
+        proc = subprocess.Popen(build_args(url, out_dir, use_cookies), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors='replace', start_new_session=True)
         running.add(proc)
     status('downloading', percent=0)
     log, files, already = [], [], set()
@@ -117,6 +114,33 @@ def download(item, out_dir, use_cookies):
     code = proc.wait()
     with proc_lock:
         running.discard(proc)
+    return code, files, already, log
+
+
+def download(item, out_dir, use_cookies):
+    def status(state, **extra):
+        send({'type': 'status', 'id': item.get('id'), 'state': state, **extra})
+
+    if not valid_url(item.get('url')):
+        return status('failed', error='Not an X post link')
+    try:
+        result = attempt(item['url'], out_dir, use_cookies, status)
+        if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
+            status('downloading', retrying=True, percent=0)
+            time.sleep(RETRY_SECONDS)
+            saved_before = set(result[1])
+            result = attempt(item['url'], out_dir, use_cookies, status)
+            if result:
+                result = (result[0], result[1], result[2] - saved_before, result[3])
+        if result:
+            report(*result, use_cookies, status)
+    except OSError:
+        status('failed', error='yt-dlp not found. Run helper/install.sh.')
+    except Exception as e:  # a row must never be left spinning
+        status('failed', error=f'Unexpected problem: {type(e).__name__}')
+
+
+def report(code, files, already, log, use_cookies, status):
     # A quoted video can be saved while the post's own link card, which we do not follow, errors.
     # Any other error means a video is missing, even if a card error came after it.
     real = [x for x in log if x.startswith('ERROR:') and classify(x) != 'No video in this post']
@@ -150,6 +174,10 @@ def main():
     while (msg := read_message(sys.stdin.buffer)) is not None:
         if msg.get('type') == 'ping':
             send({'type': 'ready', 'ytdlp': shutil.which('yt-dlp'), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+        elif msg.get('type') == 'open':
+            os.makedirs(out_dir, exist_ok=True)  # always our own folder, never a path from the page
+            subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', out_dir],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif msg.get('type') == 'download':
             for item in msg.get('items', []):
                 send({'type': 'status', 'id': item.get('id'), 'state': 'queued'})

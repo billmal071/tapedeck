@@ -119,3 +119,18 @@ li.picked::after { bottom: -27px; }
   .controls { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#hint { margin: -6px 0 0; color: #a9a7b8; font-size: 12px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.buttons button { min-height: 32px; padding: 6px 12px; border: 1px solid #55535f; border-radius: 6px; background: none; color: var(--paper); font: 600 12px var(--body); cursor: pointer; }
+.buttons button:hover { border-color: var(--amber); }
+#effects { margin-left: auto; }
+#effects[aria-pressed="false"] { color: #a9a7b8; }
+/* Solid backing keeps text readable over the wallpaper. */
+#empty h2, #empty p, footer span { padding: 4px 14px; border-radius: 6px; background: var(--room); }
+.calm * { animation: none !important; transition: none !important; }
+@media (forced-colors: active) {
+  li, .tv, .vcr, .slot textarea, #go { border: 1px solid CanvasText; }
+  .login input:checked::after { background: Highlight; }
+}

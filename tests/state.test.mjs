@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStatus, clock, describe, onScreen, osd, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
+import { applyStatus, batchNews, clock, tabTitle, toQueue, describe, onScreen, osd, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
 
 const rows = () => new Map([['1', { id: '1', url: 'u1', state: 'queued' }], ['2', { id: '2', url: 'u2', state: 'queued' }]]);
 
@@ -76,4 +76,21 @@ test('on-screen text reads like a VCR', () => {
   assert.deepEqual(osd({ state: 'skipped' }), ['\u25b6 PLAY', 'already taped']);
   assert.deepEqual(osd({ state: 'queued' }), ['\u23f8 STANDBY', 'waiting']);
   assert.deepEqual(osd({ state: 'failed' }), ['\u23cf EJECT', 'no video']);
+});
+const shelf = (...s) => new Map(s.map((state, i) => [String(i), { id: String(i), state }]));
+test('the notification says how the batch went', () => {
+  assert.equal(batchNews(shelf('saved')), '1 video saved');
+  assert.equal(batchNews(shelf('saved', 'skipped', 'failed')), '2 videos saved, 1 failed');
+  assert.equal(batchNews(shelf('failed', 'failed')), '2 videos failed');
+});
+test('the tab title counts progress only while busy', () => {
+  assert.equal(tabTitle(shelf('saved', 'downloading')), '(1/2) X Video Saver');
+  assert.equal(tabTitle(shelf('saved')), 'X Video Saver');
+});
+test('links already on their way are not queued twice', () => {
+  const items = [{ id: '0' }, { id: '1' }, { id: '9' }];
+  assert.deepEqual(toQueue(items, shelf('downloading', 'failed')), [{ id: '1' }, { id: '9' }]);
+});
+test('a second try is explained', () => {
+  assert.equal(describe({ state: 'downloading', retrying: true }), 'Connection problem, trying again');
 });
