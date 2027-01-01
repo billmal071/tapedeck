@@ -232,6 +232,7 @@ class HostProcessTest(unittest.TestCase):
 
     def test_a_reused_lock_counts_as_new(self):
         lock = os.path.join(ROOT, 'helper', '.locks', '88003.lock'); os.makedirs(os.path.dirname(lock), exist_ok=True)
+        write_message(self.p.stdin, {'type': 'ping'}); read_message(self.p.stdout)  # past its start-up clearing
         open(lock, 'w').close(); os.utime(lock, (0, 0))
         self.addCleanup(os.remove, lock)
         self.send('https://x.com/a/status/88003')
