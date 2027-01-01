@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { otherLinks, parseLinks } from '../extension/links.js';
+import { otherLinks, parseLinks, whose } from '../extension/links.js';
 
 test('normalises and dedupes messy input', () => {
   const t = 'look https://twitter.com/ab/status/12?s=20\nhttps://mobile.twitter.com/ab/status/12/video/1 and https://x.com/i/status/34.';
@@ -22,4 +22,46 @@ test('ignores anything that is not a post on x or twitter', () => {
 test('counts links that are not X posts', () => {
   assert.equal(otherLinks('https://x.com/a/status/1 https://youtu.be/q https://x.com/a and words'), 2);
   assert.equal(otherLinks('https://x.com/a/status/1.'), 0);
+});
+test('reads TikTok links, short ones included', () => {
+  const t = 'https://www.tiktok.com/@some.one_1/video/6984138651336838402?is_from_webapp=1 https://vm.tiktok.com/ZMabc123/ https://vt.tiktok.com/ZSxyz/ https://www.tiktok.com/t/ZTabc9/ https://m.tiktok.com/@b/video/77';
+  assert.deepEqual(parseLinks(t), [
+    { id: 'tiktok:6984138651336838402', url: 'https://www.tiktok.com/@some.one_1/video/6984138651336838402' },
+    { id: 'tiktok:ZMabc123', url: 'https://vm.tiktok.com/ZMabc123' },
+    { id: 'tiktok:ZSxyz', url: 'https://vt.tiktok.com/ZSxyz' },
+    { id: 'tiktok:ZTabc9', url: 'https://www.tiktok.com/t/ZTabc9' },
+    { id: 'tiktok:77', url: 'https://www.tiktok.com/@b/video/77' },
+  ]);
+});
+test('reads Instagram posts and reels', () => {
+  const t = 'https://www.instagram.com/reel/CDUMkliABpa/?igsh=abc== https://instagram.com/p/BQ0eAlwhDrw https://www.instagram.com/some.one/reel/Ch-_8/ https://www.instagram.com/reels/Abc/ https://www.instagram.com/tv/Def/ https://www.instagram.com/p/CDUMkliABpa/';
+  assert.deepEqual(parseLinks(t), [
+    { id: 'instagram:CDUMkliABpa', url: 'https://www.instagram.com/reel/CDUMkliABpa' },
+    { id: 'instagram:BQ0eAlwhDrw', url: 'https://www.instagram.com/p/BQ0eAlwhDrw' },
+    { id: 'instagram:Ch-_8', url: 'https://www.instagram.com/reel/Ch-_8' },
+    { id: 'instagram:Abc', url: 'https://www.instagram.com/reel/Abc' },
+    { id: 'instagram:Def', url: 'https://www.instagram.com/tv/Def' },
+  ]);
+});
+test('keeps links from different sites in the order they were pasted', () => {
+  const t = 'https://www.instagram.com/p/Aa https://x.com/a/status/7 https://www.tiktok.com/@a/video/7';
+  assert.deepEqual(parseLinks(t).map((l) => l.id), ['instagram:Aa', '7', 'tiktok:7']);
+  assert.equal(otherLinks(t), 0);
+});
+test('ignores profiles, music, stories and lookalike sites', () => {
+  const t = ['https://www.tiktok.com/@a', 'https://www.tiktok.com/music/x-1', 'https://www.tiktok.com/@a/photo/12', 'https://www.instagram.com/someone/',
+    'https://www.instagram.com/reels/audio/123/', 'https://www.instagram.com/stories/a/12/', 'https://www.instagram.com/share/reel/Abc',
+    'https://eviltiktok.com/@a/video/1', 'https://www.tiktok.com.evil.io/@a/video/1', 'https://instagram.com.evil.io/p/A', 'https://evil.io/instagram.com/p/A'];
+  assert.deepEqual(parseLinks(t.join(' ')), []);
+  assert.equal(otherLinks(t.join(' ')), t.length);
+});
+test('says whose post a link is, as far as the link tells', () => {
+  const who = (link) => whose(parseLinks(link)[0].url);
+  assert.equal(who('https://x.com/ab/status/1'), '@ab');
+  assert.equal(who('https://x.com/i/status/1'), 'X post');
+  assert.equal(who('https://www.tiktok.com/@some.one/video/1'), '@some.one');
+  assert.equal(who('https://vm.tiktok.com/ZMabc'), 'TikTok video');
+  assert.equal(who('https://www.tiktok.com/t/ZMabc'), 'TikTok video');
+  assert.equal(who('https://www.instagram.com/reel/A'), 'Instagram reel');
+  assert.equal(who('https://www.instagram.com/p/A'), 'Instagram post');
 });

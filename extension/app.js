@@ -1,4 +1,4 @@
-import { otherLinks, parseLinks } from './links.js';
+import { otherLinks, parseLinks, whose } from './links.js';
 import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
@@ -20,10 +20,10 @@ let playing = null; // { id, files, from, index, token, url }, plus pieces and p
 let token = 0;
 let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const nameOf = (r) => {
-  const handle = r.info?.uploader_id ?? new URL(r.url).pathname.split('/')[1];
-  return r.info?.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
-};
+const nameOf = (r) => r.info?.uploader ?? whose(r.url);
+
+const gone = new Set(); // pictures that failed to load: some sites' links to them expire
+const pictureOf = (info) => (gone.has(info?.thumbnail) ? '' : safeThumbnail(info?.thumbnail));
 
 function nameBox(id) {
   const label = document.createElement('label');
@@ -45,7 +45,7 @@ function renderNames() {
   items.forEach(({ id, url }, i) => {
     const label = old.get(id) ?? nameBox(id);
     // Numbered, because two links can be from the same account.
-    const text = `Name ${i + 1}, @${new URL(url).pathname.split('/')[1]}`;
+    const text = `Name ${i + 1}, ${whose(url)}`;
     if (label.firstChild.textContent !== text) label.firstChild.textContent = text;
     // Moving a box would drop the cursor, so leave the ones already in place.
     const here = $('names').children[i] ?? null;
@@ -110,7 +110,7 @@ function renderTV() {
   $('osd-mode').textContent = mode;
   $('osd-value').textContent = value;
   $('osd-title').textContent = info.uploader ? `${info.uploader}: ${postText(info.description)}` : '';
-  const picture = safeThumbnail(info.thumbnail);
+  const picture = pictureOf(info);
   if (picture && $('tv-picture').getAttribute('src') !== picture) $('tv-picture').src = picture;
   $('tv-picture').hidden = !picture;
   const screen = document.querySelector('.screen').classList;
@@ -151,6 +151,10 @@ function makeCard(id) {
     render();
   });
   el.querySelector('.watch').addEventListener('click', () => watch(id));
+  el.querySelector('img').addEventListener('error', () => {
+    gone.add(rows.get(id)?.info?.thumbnail);
+    render();
+  });
   el.querySelector('.retry').addEventListener('click', () => {
     el.querySelector('.thumb').focus(); // the button is about to disappear
     const { url } = rows.get(id);
@@ -178,7 +182,7 @@ function render() {
     el.className = r.state;
     el.classList.toggle('picked', r.id === picked);
     el.style.setProperty('--p', progress / 100);
-    const thumbnail = safeThumbnail(info.thumbnail);
+    const thumbnail = pictureOf(info);
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
     find('.thumb').setAttribute('aria-label', `${done ? 'Watch' : 'Show'} ${name} on the TV`);
@@ -222,6 +226,7 @@ function updateButton() {
 }
 
 function start(items) {
+  if (!playing || playing.over) backToQueue(); // a new download does not interrupt what is on
   for (const { id, url } of items) {
     rows.set(id, { id, url, state: 'queued' });
     if (playing?.id === id) stopPlaying();
@@ -232,7 +237,7 @@ function start(items) {
   port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
 }
 
-const skippedNote = (n) => (n ? `${n} link${n > 1 ? 's' : ''} skipped. Only X post links work.` : '');
+const skippedNote = (n) => (n ? `${n} link${n > 1 ? 's' : ''} skipped. Only posts from X, TikTok and Instagram work.` : '');
 
 function backToQueue() {
   stopPlaying();
@@ -245,7 +250,6 @@ function submit() {
   const skipped = otherLinks($('links').value);
   $('links').value = '';
   $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
-  if (!playing || playing.over) backToQueue(); // adding a link does not interrupt what is on
   $('links').focus({ preventScroll: true }); // the button or name box just used is going away
   start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
   updateButton();
@@ -302,7 +306,7 @@ $('links').addEventListener('input', () => {
   const text = $('links').value.trim();
   const other = otherLinks(text);
   $('notice').textContent = text && !parseLinks(text).length
-    ? 'No X post links found. A link looks like https://x.com/name/status/123'
+    ? 'No video links found. Copy the link of a post on X, TikTok or Instagram.'
     : [setupProblem, skippedNote(other)].filter(Boolean).join(' ');
   keepDraft();
   updateButton();

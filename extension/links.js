@@ -1,12 +1,36 @@
-const POST = /https?:\/\/(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/gi;
+// One entry per kind of link: what it looks like, and the id and tidy link we use for it.
+// The helper checks the tidy links again (SITES in helper/xvs_host.py).
+const KINDS = [
+  [/https?:\/\/(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/gi,
+    (user, id) => [id, `https://x.com/${user.replace(/\/web$/i, '')}/status/${id}`]],
+  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(@[\w.-]+)\/video\/(\d+)/gi,
+    (user, id) => [`tiktok:${id}`, `https://www.tiktok.com/${user}/video/${id}`]],
+  [/https?:\/\/(vm|vt)\.tiktok\.com\/(\w+)/gi,
+    (host, code) => [`tiktok:${code}`, `https://${host.toLowerCase()}.tiktok.com/${code}`]],
+  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/t\/(\w+)/gi,
+    (code) => [`tiktok:${code}`, `https://www.tiktok.com/t/${code}`]],
+  [/https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:(?!share\/)[\w.]+\/)?(p|tv|reel)s?\/(?!audio\/)([\w-]+)/gi,
+    (type, code) => [`instagram:${code}`, `https://www.instagram.com/${type.toLowerCase()}/${code}`]],
+];
 
 export function parseLinks(text) {
+  const found = KINDS.flatMap(([pattern, tidy]) =>
+    [...text.matchAll(pattern)].map((match) => ({ at: match.index, tidy: tidy(...match.slice(1)) })));
   const posts = new Map();
-  for (const [, user, id] of text.matchAll(POST)) {
-    if (!posts.has(id)) posts.set(id, { id, url: `https://x.com/${user.replace(/\/web$/i, '')}/status/${id}` });
+  for (const { tidy: [id, url] } of found.sort((a, b) => a.at - b.at)) {
+    if (!posts.has(id)) posts.set(id, { id, url });
   }
   return [...posts.values()];
 }
 
 export const otherLinks = (text) =>
   (text.match(/https?:\/\/\S+/gi) ?? []).filter((link) => !parseLinks(link).length).length;
+
+// The best name for a tidy link before the site has told us who posted it.
+export function whose(url) {
+  const { host, pathname } = new URL(url);
+  const [first] = pathname.slice(1).split('/');
+  if (host === 'x.com') return first === 'i' ? 'X post' : `@${first}`;
+  if (host.endsWith('tiktok.com')) return first.startsWith('@') ? first : 'TikTok video';
+  return first === 'reel' ? 'Instagram reel' : 'Instagram post';
+}
