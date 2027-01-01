@@ -296,12 +296,15 @@ target = sys.argv[sys.argv.index('-o') + 1]
 
     def test_a_computer_where_deno_does_not_run_is_told_about_youtube(self):
         self.assertNotIn('YouTube', self.install())
-        for harm in (lambda path: open(path, 'w').close(), lambda path: exe(path, 'raise SystemExit(1)'), os.remove):
-            harm(os.path.join(self.current(), 'python', 'Scripts', 'deno.exe'))
-            said = self.install()
-            self.assertEqual([x for x in said.splitlines() if 'YouTube' in x], ['Note: YouTube may not work on this computer. Everything else does.'])
-            self.assertIn('helper is ready', said)
-            self.works()
+        for name, harm in (('broken', lambda path: open(path, 'w').close()), ('refuses', lambda path: exe(path, 'raise SystemExit(1)')),
+                           ('hangs', lambda path: exe(path, 'import time; time.sleep(20)')), ('missing', os.remove)):
+            with self.subTest(name):
+                harm(os.path.join(self.current(), 'python', 'Scripts', 'deno.exe'))
+                done = subprocess.run(**self.command(TAPEDECK_DENO_SECONDS='1' if name == 'hangs' else ''), capture_output=True, timeout=60)
+                self.assertEqual([x for x in done.stdout.splitlines() if 'YouTube' in x], ['Note: YouTube may not work on this computer. Everything else does.'])
+                self.assertIn('helper is ready', done.stdout)
+                self.assertNotIn('Traceback', done.stderr)
+                self.works()
 
     def test_an_old_kind_of_computer_is_told_so(self):
         self.assertIn('64-bit', self.refused(PROCESSOR_ARCHITECTURE='x86'))
