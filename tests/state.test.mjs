@@ -92,8 +92,8 @@ test('the notification says how the batch went', () => {
   assert.equal(batchNews(shelf('failed', 'failed')), '2 videos failed');
 });
 test('the tab title counts progress only while busy', () => {
-  assert.equal(tabTitle(shelf('saved', 'downloading')), '(1/2) X Video Saver');
-  assert.equal(tabTitle(shelf('saved')), 'X Video Saver');
+  assert.equal(tabTitle(shelf('saved', 'downloading')), '(1/2) Tape Deck');
+  assert.equal(tabTitle(shelf('saved')), 'Tape Deck');
 });
 test('links already on their way are not queued twice', () => {
   const items = [{ id: '0' }, { id: '1' }, { id: '9' }];

@@ -73,12 +73,12 @@ export function batchNews(rows) {
 }
 
 export const tabTitle = (rows) =>
-  `${isBusy(rows) ? `(${rows.size - count(rows, 'queued', 'downloading')}/${rows.size}) ` : ''}X Video Saver`;
+  `${isBusy(rows) ? `(${rows.size - count(rows, 'queued', 'downloading')}/${rows.size}) ` : ''}Tape Deck`;
 
 export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
 // Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
-export const HELPER_VERSION = 7;
+export const HELPER_VERSION = 8;
 export const OUTDATED = 'The helper is out of date. Run helper/install.sh, then reload this page.';
 export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run helper/install.sh, then reload this page.';
