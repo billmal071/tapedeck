@@ -6,7 +6,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtKQSozrzVVarcdchW+6zM49ghjw0ThmcKH04Ab4qaFgdceMTvS+esWOzPa7hu5QWkG+In2/OyOUG1gQ5X7bU65BzoNnfgMWzGHU3mzMQQmeK6551xoMLzaJY2gIYsecgdiXmi6qKG6hO1CMLkb9j8QVlWoDWOGw3kv+DQQq/8sPSJhCOkRqrSPYFQonJM6UseX2L+051rI6075uzowgBnShkGtlnBmsuipKxGg6hOU4bsJ02r3UTt5CRxUyYq7rRhVIZeamU7IjDKvK+w6w4GOZuSItxHodraHSzP98JCQXkRaRPJGe4dqWZfzLMp/qQLrK9+3aRUtwKRi0XEqfxrwIDAQAB",
   "permissions": ["nativeMessaging", "storage", "notifications"],
   "optional_permissions": ["cookies"],
-  "optional_host_permissions": ["https://*.x.com/*", "https://*.twitter.com/*", "https://*.tiktok.com/*", "https://*.instagram.com/*"],
+  "optional_host_permissions": ["*://*.x.com/*", "*://*.twitter.com/*", "*://*.tiktok.com/*", "*://*.instagram.com/*"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "Tape Deck" },
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
