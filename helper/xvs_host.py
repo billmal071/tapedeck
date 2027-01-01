@@ -381,10 +381,10 @@ def download(item, out_dir, cookies=None):
                 result = attempt(url, out_dir, login, status)
                 if result:
                     result = (result[0], result[1], result[2] - saved_before, result[3])
-            files = report(*result, cookies is not None, status, name) if result else None
-            if files:
+            if result:
                 live = any(LIVE in x for x in result[3])  # that part may be savable later
-                remember(out_dir, post, files, result[1], name, info, whole=not live)
+                report(*result, cookies is not None, status, name,
+                       lambda files: remember(out_dir, post, files, result[1], name, info, whole=not live))
         finally:
             if login:
                 delete_login(login)
@@ -401,15 +401,15 @@ def download(item, out_dir, cookies=None):
             turn.close()
 
 
-def report(code, files, already, log, use_cookies, status, name=''):
+def report(code, files, already, log, use_cookies, status, name='', record=lambda files: None):
     # A quoted video can be saved while the post's own link card, which we do not follow, errors.
     # Any other error means a video is missing, even if a card error came after it.
     real = [x for x in log if x.startswith('ERROR:') and classify(x) != 'No video in this post']
     if files and (code == 0 or (not real and classify('\n'.join(log)) == 'No video in this post')):
         state = 'skipped' if already.issuperset(files) else 'saved'
         files = rename(files, name)
+        record(files)  # first, because the tab may be closed as soon as it says saved
         status(state, files=files)
-        return files
     else:
         # Drop the card errors so the message describes what actually went wrong.
         relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log

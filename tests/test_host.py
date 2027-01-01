@@ -8,7 +8,7 @@ if WINDOWS:
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import (build_args, classify, clear_old_locks, clear_old_logins, delete_login, download, downloads_folder, full_link, open_folder, plain_name, post_id,  # noqa: E402
+from xvs_host import (build_args, classify, clear_old_locks, clear_old_logins, delete_login, download, downloads_folder, full_link, open_folder, plain_name, post_id, recall,  # noqa: E402
                       read_message, redirect_of, remember, rename, safe_name, valid_url, write_login, write_message)
 
 on_windows = unittest.skipUnless(WINDOWS, 'about Windows only')
@@ -157,6 +157,17 @@ finished(out + '/a - 1.mp4')
 '''
 
 class UnitTest(unittest.TestCase):
+    def test_a_video_is_on_record_before_it_is_called_saved(self):
+        # Once it is, the tab may be closed or the next download may start, and either one relies on the record.
+        with tempfile.TemporaryDirectory() as t:
+            path, sent = os.path.join(t, 'a.mp4'), []
+            open(path, 'w').close()
+            def send(message):
+                sent.append((message['state'], recall(t, '1')['whole']))
+            with mock.patch.multiple('xvs_host', LOCKS=os.path.join(t, '.locks'), send=send, attempt=lambda *_: (0, [path], set(), [])):
+                download({'id': '1', 'url': 'https://x.com/a/status/1'}, t)
+            self.assertEqual(sent, [('saved', True)])
+
     def test_rejects_non_posts(self):
         for u in ['https://evil.com/a/status/1', 'file:///etc/passwd', '--exec=rm', 'https://x.com/a',
                   'https://x.com/a/status/1\n--exec=rm', None]:
