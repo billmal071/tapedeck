@@ -1,10 +1,10 @@
-import base64, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+import base64, http.cookiejar, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, download, full_link, post_id, clear_old_locks, read_message, rename, safe_name, valid_url, write_message  # noqa: E402
+from xvs_host import build_args, classify, clear_old_logins, download, full_link, post_id, clear_old_locks, read_message, rename, safe_name, valid_url, write_login, write_message  # noqa: E402
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -131,7 +131,7 @@ class UnitTest(unittest.TestCase):
 
     def test_each_site_stays_on_its_own_extractors(self):
         def after(flag, url):
-            a = build_args(url, '/tmp/o', False)
+            a = build_args(url, '/tmp/o')
             return a[a.index(flag) + 1]
         self.assertEqual(after('--use-extractors', 'https://vm.tiktok.com/ZMabc'), 'TikTok,vm.tiktok')  # not tiktok:user: a whole account
         self.assertEqual(after('--use-extractors', 'https://www.instagram.com/p/A'), 'Instagram')
@@ -152,37 +152,85 @@ class UnitTest(unittest.TestCase):
         self.assertIn('install.sh', classify('ERROR: No module named expat; use SimpleXMLTreeBuilder instead'))
 
     def test_args(self):
-        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        a = build_args('https://x.com/a/status/1', '/tmp/o')
         self.assertEqual(a[-2:], ['--', 'https://x.com/a/status/1'])
         self.assertIn('%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s', a)
-        self.assertNotIn('--cookies-from-browser', a)
-        self.assertIn('--cookies-from-browser', build_args('https://x.com/a/status/1', '/tmp/o', True))
+        self.assertFalse([x for x in a if 'cookies' in x])
+        a = build_args('https://x.com/a/status/1', '/tmp/o', '/app/login')
+        self.assertEqual(a[a.index('--cookies') + 1], '/app/login')
+        self.assertEqual(a[-2:], ['--', 'https://x.com/a/status/1'])
 
+    COOKIES = [{'domain': '.x.com', 'name': 'auth', 'value': 'secret-x', 'path': '/', 'secure': True, 'expirationDate': 4102444800.5},
+               {'domain': 'x.com', 'name': 'here', 'value': 'only', 'path': '/a', 'secure': False},
+               {'domain': '.www.tiktok.com', 'name': 'sid', 'value': 'secret-t', 'path': '/', 'secure': True}]
+
+    def login(self, url, cookies):
+        """What yt-dlp would read from the login file for this link: {(domain, name): cookie}."""
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            path = write_login(url, cookies)
+            if not path:
+                return None
+            self.assertEqual((os.stat(path).st_mode & 0o777, os.stat(os.path.dirname(path)).st_mode & 0o777), (0o600, 0o700))
+            jar = http.cookiejar.MozillaCookieJar()
+            jar.load(path, ignore_discard=True, ignore_expires=True)
+            return {(c.domain, c.name): c for c in jar}
+
+    def test_only_the_login_of_the_site_being_saved_is_used(self):
+        got = self.login('https://x.com/a/status/1', self.COOKIES)
+        self.assertEqual(sorted(got), [('.x.com', 'auth'), ('x.com', 'here')])
+        auth = got['.x.com', 'auth']
+        self.assertEqual((auth.value, auth.path, auth.secure, auth.expires), ('secret-x', '/', True, 4102444800))
+        self.assertEqual(sorted(self.login('https://vm.tiktok.com/ZMa', self.COOKIES)), [('.www.tiktok.com', 'sid')])
+        self.assertIsNone(self.login('https://www.instagram.com/p/A', self.COOKIES))
+
+    def test_odd_login_details_are_left_out(self):
+        bad = [{'domain': '.evilx.com'}, {'domain': '.x.com.evil.io'}, {'value': 'a\tb'}, {'value': 'a\n.x.com\tTRUE\t/\tTRUE\t0\tb\tc'}, {'name': ''},
+               {'name': 7}, {'path': None}, {'expirationDate': 'soon'}, {'domain': 7}]
+        cookies = [{'domain': '.x.com', 'name': f'n{i}', 'value': 'v', 'path': '/', 'secure': True, **b} for i, b in enumerate(bad)]
+        self.assertEqual(list(self.login('https://x.com/a/status/1', cookies + ['x', None, self.COOKIES[0]])), [('.x.com', 'auth')])
+        for cookies in (None, 'x', {}, []):
+            self.assertIsNone(self.login('https://x.com/a/status/1', cookies))
+
+    def test_the_login_is_deleted_after_each_video(self):
+        for outcome in ('saved', 'failed', 'broken'):
+            seen = []
+            def attempt(url, out_dir, login, *_):
+                with open(login) as f:
+                    seen.append((login, 'secret-x' in f.read()))
+                if outcome == 'broken':
+                    raise ValueError
+                return (0, [os.path.join(out_dir, 'a.mp4')], set(), []) if outcome == 'saved' else (1, [], set(), ['ERROR: HTTP Error 403: Forbidden'])
+            with self.subTest(outcome), tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt), \
+                    mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+                download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
+                self.assertEqual([had for _, had in seen], [True])
+                self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
+                if outcome == 'failed':
+                    self.assertIn('even with your Chrome login', send.call_args[0][0]['error'])
+
+    def test_a_login_left_by_a_crash_is_deleted(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', d):
+            for name, age in (('old', 120), ('new', 0)):
+                path = os.path.join(d, name); open(path, 'w').close()
+                os.utime(path, (time.time() - age,) * 2)
+            clear_old_logins()
+            self.assertEqual(os.listdir(d), ['new'])  # yt-dlp may be about to read it
     def test_reasons(self):
         self.assertEqual(classify('ERROR: No video could be found in this tweet'), 'No video in this post')
         self.assertIn('Use my Chrome login', classify('ERROR: NSFW tweet requires authentication'))
-        self.assertIn('switch', classify('ERROR: failed to decrypt cookies from chrome keychain'))
+        self.assertIn('refused', classify('ERROR: [TikTok] 1: Unable to download webpage: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)'))
         self.assertEqual(classify('x\nERROR: something odd'), 'something odd')
 
     def test_reasons_from_real_yt_dlp_output(self):
         hint = ' Use --cookies, --cookies-from-browser, --username and --password to log in.'
-        chrome = 'Extracting cookies from chrome\nExtracted 900 cookies from chrome\n'
         login = 'ERROR: [twitter] 1: NSFW tweet requires authentication.' + hint
         self.assertIn('needs a login', classify(login))
-        self.assertIn('needs a login', classify(chrome + login))
-        self.assertEqual(classify(chrome + 'ERROR: [twitter] 2: No video could be found in this tweet'), 'No video in this post')
+        self.assertEqual(classify('ERROR: [twitter] 2: No video could be found in this tweet'), 'No video in this post')
         self.assertEqual(classify('ERROR: [twitter] 3: No video formats found!; please report this issue on x'), 'No video in this post')
         self.assertIn('HTTP Error 404', classify('[twitter] Extracting loginov/status/1\nERROR: HTTP Error 404: Not Found'))
-        self.assertIn('Chrome cookies', classify('Extracted 0 cookies from chrome (900 could not be decrypted)\n' + login))
-        self.assertIn('Chrome cookies', classify('ERROR: could not find chrome cookies database'))
-
-    def test_unreadable_cookie_database(self):
-        start = 'Extracting cookies from chrome\n'
-        for error in ["ERROR: [Errno 13] Permission denied: '/h/Default/Cookies'", 'ERROR: file is not a database']:
-            self.assertIn('Chrome cookies', classify(start + error))
 
     def test_stays_on_x(self):
-        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        a = build_args('https://x.com/a/status/1', '/tmp/o')
         self.assertEqual(a[a.index('--use-extractors') + 1], 'twitter,twitter:(?!shortener).*')
         self.assertEqual(classify('ERROR: No suitable extractor found for URL https://e.com'), 'No video in this post')
 
@@ -265,7 +313,7 @@ class HostProcessTest(unittest.TestCase):
         self.p.kill(); self.p.wait(); self.p.stdin.close(); self.p.stdout.close(); self.tmp.cleanup()
 
     def send(self, *urls):
-        write_message(self.p.stdin, {'type': 'download', 'useCookies': False,
+        write_message(self.p.stdin, {'type': 'download',
                                      'items': [{'id': str(i), 'url': u} for i, u in enumerate(urls)]})
 
     def test_batch(self):
@@ -293,8 +341,10 @@ class HostProcessTest(unittest.TestCase):
             seen.append(read_message(self.p.stdout))
         return seen
 
+    LOGIN = [{'domain': '.x.com', 'name': 'auth', 'value': 'stand-in-login', 'path': '/', 'secure': True}]
+
     def test_no_login_hint_when_already_using_the_login(self):
-        write_message(self.p.stdin, {'type': 'download', 'useCookies': True,
+        write_message(self.p.stdin, {'type': 'download', 'cookies': self.LOGIN,
                                      'items': [{'id': '0', 'url': 'https://x.com/a/status/2'}]})
         self.assertEqual(self.finish()[-1]['error'], 'No video in this post')
 
@@ -653,6 +703,27 @@ class HostProcessTest(unittest.TestCase):
         time.sleep(0.2)
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+    def test_the_login_does_not_outlive_the_helper(self):
+        logins = os.path.join(ROOT, 'helper', '.logins')
+        def kept():
+            found = []
+            for name in os.listdir(logins) if os.path.isdir(logins) else []:
+                try:
+                    with open(os.path.join(logins, name)) as f:
+                        found += [name] if self.tmp.name in f.read() else []
+                except FileNotFoundError:
+                    pass
+            return found
+        write_message(self.p.stdin, {'type': 'download', 'cookies': [{**self.LOGIN[0], 'value': self.tmp.name}], 'items': [{'id': '0', 'url': 'https://x.com/a/status/4'}]})
+        for _ in range(100):
+            if os.path.exists(self.pid) and open(self.pid).read():
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(kept()), 1)
+        self.p.send_signal(signal.SIGTERM)
+        self.p.wait(timeout=10)
+        self.assertEqual(kept(), [])
 
     def test_closing_stdin_kills_downloads(self):
         self.send('https://x.com/a/status/4')

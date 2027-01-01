@@ -1,8 +1,13 @@
-import { notAVideo, otherLinks, parseLinks, whose } from './links.js';
+import { loginDomains, notAVideo, otherLinks, parseLinks, whose } from './links.js';
 import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
+// Chrome grants this when the login is switched on, and it is given back when switched off.
+const LOGIN = {
+  permissions: ['cookies'],
+  origins: ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.tiktok.com/*', 'https://*.instagram.com/*'],
+};
 // Kept for this tab, so a reload does not lose links that are typed or still downloading.
 function keepDraft() {
   const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading').map((r) => r.url);
@@ -231,6 +236,11 @@ function updateButton() {
   $('go').textContent = n > 1 ? `${verb} ${n} videos` : n ? `${verb} video` : isBusy(rows) ? 'Recording' : 'Download';
 }
 
+function showLogin(on) {
+  $('cookies').checked = on;
+  chrome.storage.local.set({ useCookies: on });
+}
+
 function start(items) {
   if (!playing || playing.over) backToQueue(); // a new download does not interrupt what is on
   for (const { id, url } of items) {
@@ -240,7 +250,13 @@ function start(items) {
   }
   render();
   if (!port) connect();
-  port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
+  if (!$('cookies').checked) return port?.postMessage({ type: 'download', items });
+  Promise.all(loginDomains(items).map((domain) => chrome.cookies.getAll({ domain })))
+    .then((cookies) => cookies.flat(), () => { // taken back in Chrome's settings
+      showLogin(false);
+      $('notice').textContent = 'Chrome no longer shares your login, so it is switched off.';
+    })
+    .then((cookies) => port?.postMessage({ type: 'download', items, cookies }));
 }
 
 const WRONG_KIND = "Profiles, stories and photos can't be saved. For an Instagram share link, open it and copy the address it leads to.";
@@ -350,9 +366,17 @@ $('tv-video').addEventListener('ended', () => {
   if (isBusy(rows)) { backToQueue(); render(); }
 });
 $('tv-video').addEventListener('play', () => { if (playing) playing.over = false; });
-$('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
+$('cookies').addEventListener('change', async () => {
+  if (!$('cookies').checked) {
+    chrome.permissions.remove(LOGIN).catch(() => {});
+    return showLogin(false);
+  }
+  const allowed = await chrome.permissions.request(LOGIN).catch(() => false);
+  showLogin(allowed);
+  if (!allowed) $('notice').textContent = 'Chrome did not get permission to share your login, so it stays off.';
+});
 chrome.storage.local.get(['useCookies', 'calm'], (s) => {
-  $('cookies').checked = s.useCookies === true;
+  if (s.useCookies) chrome.permissions.contains(LOGIN).then(showLogin);
   calm = s.calm ?? calm;
   showEffects();
 });

@@ -16,7 +16,7 @@ Click the Tape Deck icon, paste links one per line, press **Download**. Videos g
 
 Type a name under the paste box to choose the file name. A post you already saved is not downloaded again, even if you renamed it here; the list is kept in `.saved.jsonl` in the videos folder. Press **Watch** on a saved tape to play it on the TV.
 
-**Use my Chrome login** is for private or age-restricted posts. It lets `yt-dlp` read your Chrome cookies on this computer; macOS may ask you to allow it.
+**Use my Chrome login** is for private or age-restricted posts. When you switch it on, Chrome asks whether Tape Deck may use your data on X, TikTok and Instagram. It then passes along only the login for the site a video is on, and only to the helper on this computer. That login sits in a file only you can read while `yt-dlp` uses it, and is deleted straight after. Switching it off gives the permission back.
 
 ## If downloads start failing
 The sites change often, and yt-dlp follows them. Run `bash helper/install.sh` again to get the latest one.

@@ -6,16 +6,19 @@ CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Googl
                            shutil.which('google-chrome') or '') if os.path.exists(c)), None)
 
 STUB = '''<script>
-window.sent=[];window.notes=[];window.host={};
-window.chrome={storage:{local:{get:(k,cb)=>setTimeout(()=>cb({})),set(){}}},notifications:{create:o=>notes.push(o.message)},
+window.sent=[];window.notes=[];window.host={};window.stored={};window.allowed=false;window.answer=true;window.jar=[];
+window.chrome={storage:{local:{get:(k,cb)=>setTimeout(()=>cb(stored)),set:o=>Object.assign(stored,o)}},
+permissions:{contains:async()=>allowed,request:async p=>{window.asked=p;return allowed=answer},remove:async()=>{allowed=false;return true}},
+cookies:{getAll:async({domain})=>{if(!allowed)throw Error('no permission');return jar.filter(c=>c.domain.endsWith(domain))}},notifications:{create:o=>notes.push(o.message)},
 runtime:{connectNative:()=>({onMessage:{addListener:f=>host.message=f},onDisconnect:{addListener:f=>host.drop=f},postMessage:m=>sent.push(m)})}};
 </script>'''
 
 STEPS = r'''<script>setTimeout(()=>{const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
 const type=v=>{$('links').value=v;$('links').dispatchEvent(new Event('input'))};
 const st=(id,o)=>host.message({type:'status',id,...o});
-try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
-document.title='RESULT|'+r.join('|')},300);</script>'''
+const wait=(ms=30)=>new Promise(f=>setTimeout(f,ms));
+(async()=>{try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
+document.title='RESULT|'+r.join('|')})()},300);</script>'''
 
 
 @unittest.skipUnless(CHROME, 'needs Google Chrome')
@@ -40,7 +43,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:9}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:10}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -61,7 +64,7 @@ class PageTest(unittest.TestCase):
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:9}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:10}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -79,7 +82,7 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:9});
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:10});
             const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
@@ -183,6 +186,25 @@ class PageTest(unittest.TestCase):
             $('go').click(); ok('after sending '+notice(), notice().includes('photos'));
             type('https://youtu.be/q'); ok('other site '+notice(), notice().includes('X, TikTok or Instagram') && !notice().includes('share'));''')
 
+    def test_the_login_is_asked_for_once_and_sent_only_for_the_sites_in_use(self):
+        self.run_page('''jar=[{domain:'.x.com',name:'a',value:'1'},{domain:'.tiktok.com',name:'b',value:'2'},{domain:'.twitter.com',name:'c',value:'3'}];
+            $('cookies').click(); await wait(); ok('on', $('cookies').checked && stored.useCookies===true);
+            ok('asks for the login of these sites only', asked.permissions.join()==='cookies' && asked.origins.length===4 && asked.origins.every(o=>/(^|\\.)(x|twitter|tiktok|instagram)\\.com/.test(o)));
+            type('https://x.com/a/status/1'); $('go').click(); await wait();
+            const m=sent.filter(x=>x.type==='download').at(-1); ok(JSON.stringify(m.cookies), m.cookies.map(c=>c.name).join()==='a,c');
+            $('cookies').click(); await wait(); ok('given back', !allowed && stored.useCookies===false);
+            type('https://x.com/a/status/2'); $('go').click(); await wait(); ok('not sent when off', !('cookies' in sent.at(-1)) || sent.at(-1).cookies===undefined);''')
+
+    def test_saying_no_to_the_login_leaves_it_off(self):
+        self.run_page('''answer=false; $('cookies').click(); await wait();
+            ok('off', !$('cookies').checked && !stored.useCookies); ok($('notice').textContent, $('notice').textContent.includes('stays off'));''')
+
+    def test_a_login_chrome_no_longer_allows_is_shown_as_off(self):
+        self.run_page('''await wait(); ok('off', !$('cookies').checked);''', before='stored.useCookies=true;')
+        self.run_page('''await wait(); ok('on', $('cookies').checked); allowed=false;
+            type('https://x.com/a/status/1'); $('go').click(); await wait();
+            ok('still sent', sent.at(-1).type==='download' && !sent.at(-1).cookies); ok('now off', !$('cookies').checked && $('notice').textContent.includes('switched off'));''', before='stored.useCookies=true;allowed=true;')
+
     def test_cards_that_look_the_same_sound_different(self):
         self.run_page('''type('https://www.instagram.com/reel/A https://www.instagram.com/reel/B https://x.com/ab/status/1'); $('go').click();
             const heard=()=>[...document.querySelectorAll('.thumb')].map(b=>b.getAttribute('aria-label')).join();
@@ -203,7 +225,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:9}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:10}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')

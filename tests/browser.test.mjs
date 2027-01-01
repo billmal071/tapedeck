@@ -11,6 +11,7 @@ const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 
 const PAGE = new URL('../extension/app.html', import.meta.url).href;
 const STUB = `window.sent = []; window.host = {};
 window.chrome = { storage: { local: { get: (k, cb) => setTimeout(() => cb({})), set() {} } }, notifications: { create() {} },
+  permissions: { contains: async () => false, request: async () => true, remove: async () => true }, cookies: { getAll: async () => [] },
   runtime: { connectNative: () => ({ onMessage: { addListener: (f) => { host.message = f; } }, onDisconnect: { addListener: (f) => { host.drop = f; } }, postMessage: (m) => sent.push(m) }) } };`;
 const opts = { skip: CHROME ? false : 'needs Google Chrome' };
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { notAVideo, otherLinks, parseLinks, whose } from '../extension/links.js';
+import { loginDomains, notAVideo, otherLinks, parseLinks, whose } from '../extension/links.js';
 
 test('normalises and dedupes messy input', () => {
   const t = 'look https://twitter.com/ab/status/12?s=20\nhttps://mobile.twitter.com/ab/status/12/video/1 and https://x.com/i/status/34.';
@@ -76,4 +76,9 @@ test('tells a wrong kind of link from a site that is not supported', () => {
   for (const link of ['https://youtu.be/q', 'https://evilx.com/a', 'https://tiktok.com.evil.io/@a', 'https://x.com/a/status/1', 'no links']) {
     assert.equal(notAVideo(link), false, link);
   }
+});
+test('knows which login each link needs', () => {
+  const need = (...urls) => loginDomains(urls.map((url) => ({ url })));
+  assert.deepEqual(need('https://x.com/a/status/1', 'https://x.com/b/status/2'), ['x.com', 'twitter.com']);
+  assert.deepEqual(need('https://vm.tiktok.com/Z', 'https://www.instagram.com/p/A', 'https://www.tiktok.com/@a/video/1'), ['tiktok.com', 'instagram.com']);
 });
