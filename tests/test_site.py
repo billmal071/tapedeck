@@ -1,5 +1,5 @@
 """Builds the website, and runs the installer it offers against stand-ins for the network."""
-import functools, http.server, json, os, re, subprocess, sys, tarfile, tempfile, threading, time, unittest
+import functools, http.server, json, os, re, socket, subprocess, sys, tarfile, tempfile, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_install import APP, ROOT, current, installed, program  # noqa: E402
@@ -46,12 +46,19 @@ class SiteTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(SITE, name)))
 
 
+class Server(http.server.ThreadingHTTPServer):
+    pass
+
+
 class WithSteps(http.server.SimpleHTTPRequestHandler):
     """The website, with our steps added to each page."""
     def do_GET(self):
         path = os.path.join(SITE, self.path.lstrip('/'))
         if self.path == '/pause':
-            time.sleep(0.02)
+            self.server.pauses.append(time.monotonic())
+            if self.server.loses(len(self.server.pauses)):
+                return  # no answer, as when a busy computer drops a connection
+            time.sleep(0.025)
             body, kind = b'', 'text/plain'
         elif self.path == '/steps.js':
             body, kind = self.server.steps.encode(), 'text/javascript'
@@ -72,13 +79,15 @@ class WithSteps(http.server.SimpleHTTPRequestHandler):
 
 @unittest.skipUnless(CHROME, 'needs Google Chrome')
 class InChromeTest(unittest.TestCase):
-    def run_page(self, page, steps):
-        with http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(WithSteps, directory=SITE)) as server:
+    def run_page(self, page, steps, loses=lambda number: False):
+        with Server(('127.0.0.1', 0), functools.partial(WithSteps, directory=SITE)) as server:
+            server.pauses, server.loses = [], loses
             server.steps = """(async () => {
                 if (parent !== window) return; // the demo inside the page
                 const $ = (id) => document.getElementById(id), r = [], ok = (name, good) => r.push((good ? 'ok ' : 'FAIL ') + name);
-                // Chrome skips ahead through setTimeout here, faster than a slow computer can draw the page. /pause takes real time.
-                const until = async (good) => { for (let i = 0; i < 600 && !good(); i++) { await new Promise((f) => setTimeout(f, 50)); await fetch('/pause'); } return good(); };
+                // Chrome skips ahead through setTimeout here, faster than a slow computer can draw the page. /pause takes real time, and is asked again when it gets lost.
+                const pause = () => fetch('/pause').catch(pause);
+                const until = async (good, rounds = 600) => { for (let i = 0; i < rounds && !good(); i++) { await new Promise((f) => setTimeout(f, 50)); await pause(); } return good(); };
                 try { %s } catch (e) { r.push('FAIL threw ' + e.message); }
                 document.documentElement.dataset.result = r.join('|');
             })()""" % steps
@@ -89,6 +98,18 @@ class InChromeTest(unittest.TestCase):
         found = re.search(r'data-result="([^"]*)"', dom)
         self.assertTrue(found, 'the page did not finish')
         self.assertFalse([x for x in found[1].split('|') if not x.startswith('ok ')], found[1])
+        return server.pauses
+
+    def test_waiting_takes_real_time_even_when_connections_are_lost(self):
+        for name, loses in (('none', lambda number: False), ('most', lambda number: number % 4)):
+            with self.subTest(name):
+                asked = self.run_page('index.html', "ok('waited', await until(() => false, 100) === false);", loses)
+                self.assertGreater(asked[-1] - asked[0], 2.4)  # so its usual 600 rounds take 15 seconds
+
+    def test_the_server_turns_nobody_away_while_it_is_busy(self):
+        with Server(('127.0.0.1', 0), WithSteps) as server:
+            for _ in range(40):  # Chrome opens several at once, for the page and for the demo inside it
+                self.addCleanup(socket.create_connection(server.server_address, timeout=5).close)
 
     def test_the_demo_saves_its_three_tapes_and_plays_one(self):
         self.run_page('demo/index.html', """
