@@ -133,6 +133,7 @@ def download(item, out_dir, use_cookies):
                      os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         turn = os.fdopen(fd, 'w')
         fcntl.flock(turn, fcntl.LOCK_EX)
+        os.utime(fd)  # in use, so not old
     except OSError:
         turn = None
     try:

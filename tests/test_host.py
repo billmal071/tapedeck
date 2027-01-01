@@ -230,6 +230,14 @@ class HostProcessTest(unittest.TestCase):
         with open(target) as f:
             self.assertEqual(f.read(), 'keep me')
 
+    def test_a_reused_lock_counts_as_new(self):
+        lock = os.path.join(ROOT, 'helper', '.locks', '88003.lock'); os.makedirs(os.path.dirname(lock), exist_ok=True)
+        open(lock, 'w').close(); os.utime(lock, (0, 0))
+        self.addCleanup(os.remove, lock)
+        self.send('https://x.com/a/status/88003')
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
+        self.assertLess(time.time() - os.path.getmtime(lock), 60)  # or clearing would remove a lock in use
+
     def test_old_lock_files_are_cleared_at_start(self):
         locks = os.path.join(ROOT, 'helper', '.locks'); os.makedirs(locks, exist_ok=True)
         old, new = os.path.join(locks, '88001.lock'), os.path.join(locks, '88002.lock')
