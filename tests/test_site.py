@@ -2,7 +2,7 @@
 import json, os, re, shutil, subprocess, sys, tarfile, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_install import APP, PYTHON, ROOT, fake_python, program  # noqa: E402
+from test_install import APP, ROOT, current, installed, program  # noqa: E402
 
 SITE = os.path.join(ROOT, '_site')
 FOLDER = 'Tape Deck for Chrome'
@@ -50,7 +50,7 @@ class SiteTest(unittest.TestCase):
     def computer(self, download=os.path.join(SITE, 'tape-deck.tar.gz')):
         home, tools = tempfile.TemporaryDirectory(suffix=' of someone'), tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup); self.addCleanup(tools.cleanup)
-        fake_python(os.path.join(home.name, APP, PYTHON))
+        installed(home.name)
         program(os.path.join(tools.name, 'curl'), f'#!/bin/sh\necho "$*" >> {tools.name}/asked\nwhile [ "$1" != -o ]; do shift; done\ncp "{download}" "$2"\n')
         for name in ('open', 'xdg-open'):
             program(os.path.join(tools.name, name), f'#!/bin/sh\necho "$*" > {tools.name}/opened\n')
@@ -87,7 +87,7 @@ class SiteTest(unittest.TestCase):
     def test_a_failed_update_keeps_the_extension_that_worked(self):
         home, tools = self.computer()
         self.install(home, tools)
-        program(os.path.join(home, APP, PYTHON, 'bin', 'python3.fail'), '')
+        program(current(home, 'python', 'bin', 'python3.fail'), '')
         done = self.install(home, tools, check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertTrue(os.path.exists(os.path.join(home, FOLDER, 'manifest.json')))
