@@ -141,3 +141,30 @@ li.picked::after { bottom: -27px; }
 #names label span { flex: none; width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #names input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #55535f; border-radius: 6px; background: #060508; color: var(--paper); font: 13px var(--body); }
 .watch { align-self: center; margin-top: 8px; padding: 7px 18px; border: 0; border-radius: 6px; background: var(--teal); color: var(--ink); font: 700 13px var(--display); cursor: pointer; }
+
+/* Mouse feedback: things that can be pressed lift, light up or move. */
+#go, .watch, .retry, .buttons button, .thumb, li, .knob, .slot textarea, #names input, .login input { transition: translate .15s, rotate .25s, scale .15s, box-shadow .15s, background-color .15s, border-color .15s, filter .15s; }
+.login input::after { transition: left .12s, scale .12s; }
+#go:hover:not(:disabled) { translate: 0 -3px; filter: brightness(1.08); box-shadow: 0 10px 0 #a87b00, 0 0 26px #ffc21a80; }
+#go:active:not(:disabled) { translate: 0 5px; box-shadow: 0 2px 0 #a87b00; }
+.buttons button:hover { translate: 0 -2px; background: var(--amber); color: var(--ink); }
+.watch:hover, .retry:hover { translate: 0 -2px; scale: 1.06; box-shadow: 0 6px 14px #0008; filter: brightness(1.08); }
+.watch:active, .retry:active, .buttons button:active { translate: 0 1px; scale: .97; }
+li:hover { translate: 0 -8px; box-shadow: 0 26px 36px #0008, inset 0 1px 0 #ffffff1c; }
+li:hover::after { bottom: -25px; } /* the shelf stays where it is */
+li:hover .reel { animation: spin 2.4s linear infinite; }
+li.downloading:hover .reel { animation-duration: 1.4s; }
+.thumb img { transition: scale .25s, filter .25s; }
+.thumb:hover img { scale: 1.06; filter: brightness(1.12); }
+.thumb::after { content: "▶"; position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 52px; height: 52px; border-radius: 50%; background: #000b; color: #fff; font: 22px/52px system-ui; opacity: 0; scale: .6; transition: opacity .15s, scale .15s; pointer-events: none; }
+li.saved .thumb:hover::after, li.skipped .thumb:hover::after, li.saved .thumb:focus-visible::after, li.skipped .thumb:focus-visible::after { opacity: 1; scale: 1; }
+.who:hover { color: var(--room); text-decoration-thickness: 2px; }
+.knob:hover { rotate: 40deg; }
+.knob + .knob:hover { rotate: 140deg; }
+.slot textarea:hover, #names input:hover { box-shadow: 0 0 0 2px #14c7b066; }
+.login:hover input { box-shadow: 0 0 0 2px var(--teal); }
+.login:hover input::after { scale: 1.15; }
+footer span:hover { color: var(--paper); }
+/* "Screen effects off" and the system setting keep the colour changes but nothing moves. */
+.calm li:hover, .calm .thumb:hover img, .calm .watch:hover, .calm .retry:hover, .calm #go:hover:not(:disabled) { translate: none; scale: none; }
+@media (prefers-reduced-motion: reduce) { li:hover, .thumb:hover img, .watch:hover, .retry:hover, #go:hover:not(:disabled) { translate: none; scale: none; } }
