@@ -1,10 +1,13 @@
 import { otherLinks, parseLinks } from './links.js';
-import { HELPER_VERSION, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
+import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
-// Kept for this tab, so a reload does not lose links.
-const keepDraft = () => sessionStorage.setItem('draft', $('links').value);
+// Kept for this tab, so a reload does not lose links that are typed or still downloading.
+function keepDraft() {
+  const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading').map((r) => r.url);
+  sessionStorage.setItem('draft', [...unfinished, $('links').value].filter(Boolean).join('\n'));
+}
 const $ = (id) => document.getElementById(id);
 const cards = new Map();
 const batch = new Map(); // id -> row, for everything asked for since the queue was last empty
@@ -109,6 +112,7 @@ function render() {
   document.title = tabTitle(rows);
   updateButton();
   finishBatch();
+  keepDraft();
 }
 
 function finishBatch() {
@@ -142,7 +146,6 @@ function submit() {
   if (!items.length) return;
   const skipped = otherLinks($('links').value);
   $('links').value = '';
-  keepDraft();
   $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
   picked = null;
   start(items);
@@ -154,7 +157,7 @@ function connect() {
   port.onMessage.addListener((msg) => {
     if (msg.type === 'ready') {
       ready = true;
-      setupProblem = msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : SETUP;
+      setupProblem = msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : MISSING_TOOLS;
       $('notice').textContent = setupProblem;
       return;
     }
@@ -181,8 +184,7 @@ function connect() {
     const typed = $('links').value.trim();
     const queued = new Set(parseLinks(typed).map((l) => l.id));
     const back = unfinished.filter((r) => !queued.has(r.id)).map((r) => r.url);
-    $('links').value = [typed, ...back].filter(Boolean).join('\n');
-    keepDraft();
+    if (back.length) $('links').value = [typed, ...back].filter(Boolean).join('\n');
     render();
   });
   port.postMessage({ type: 'ping' });

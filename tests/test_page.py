@@ -64,6 +64,24 @@ class PageTest(unittest.TestCase):
             host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:3}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
+    def test_a_reload_mid_download_keeps_the_unfinished_links(self):
+        self.run_page('''type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
+            ok('both kept', sessionStorage.draft==='https://x.com/a/status/1\\nhttps://x.com/b/status/2');
+            st('1',{state:'saved',files:['/d/a.mp4']}); ok('only unfinished', sessionStorage.draft==='https://x.com/b/status/2');
+            st('2',{state:'saved',files:['/d/b.mp4']}); ok('nothing left', sessionStorage.draft==='');''')
+
+    def test_links_handed_back_are_kept_for_a_reload(self):
+        self.run_page('''type('https://x.com/a/status/1'); $('go').click(); host.drop();
+            ok('draft matches box', sessionStorage.draft===$('links').value && $('links').value.includes('/status/1'));''')
+
+    def test_the_cursor_stays_put_when_there_is_nothing_to_hand_back(self):
+        self.run_page('''type('https://x.com/a/status/1 more'); $('links').setSelectionRange(3,3); host.drop();
+            ok('cursor', $('links').selectionStart===3);''')
+
+    def test_missing_tools_ask_for_a_reload(self):
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:3});
+            const t=$('notice').textContent; ok(t, t.includes('yt-dlp') && t.includes('reload'));''')
+
     def test_missing_helper_notice_survives_typing(self):
         self.run_page('''host.drop(); type('https://x.com/a/status/1');
             ok('notice stays', $('notice').textContent.includes('install.sh'));''')

@@ -185,6 +185,16 @@ def shutdown(*_):
     os._exit(0)
 
 
+def clear_old_locks():
+    # Only old ones: removing a lock in use would let two downloads of a post collide.
+    try:
+        for entry in os.scandir(LOCKS):
+            if time.time() - entry.stat(follow_symlinks=False).st_mtime > 7 * 86400:
+                os.remove(entry.path)
+    except OSError:
+        pass
+
+
 def open_folder(out_dir):
     # Always our own folder, never a path from the page.
     try:
@@ -208,6 +218,7 @@ def handle(msg, pool, out_dir):
 
 def main():
     signal.signal(signal.SIGTERM, shutdown)
+    clear_old_locks()
     out_dir = os.environ.get('XVS_DIR') or os.path.expanduser('~/Downloads/X Videos')
     pool = ThreadPoolExecutor(2)
     while True:

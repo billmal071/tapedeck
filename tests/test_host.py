@@ -3,7 +3,7 @@ import io, json, os, re, signal, struct, subprocess, sys, tempfile, time, unitte
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, read_message, valid_url, write_message  # noqa: E402
+from xvs_host import build_args, classify, clear_old_locks, read_message, valid_url, write_message  # noqa: E402
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -229,6 +229,16 @@ class HostProcessTest(unittest.TestCase):
         self.assertEqual(self.finish()[-1]['state'], 'saved')
         with open(target) as f:
             self.assertEqual(f.read(), 'keep me')
+
+    def test_old_lock_files_are_cleared_at_start(self):
+        locks = os.path.join(ROOT, 'helper', '.locks'); os.makedirs(locks, exist_ok=True)
+        old, new = os.path.join(locks, '88001.lock'), os.path.join(locks, '88002.lock')
+        for path in (old, new):
+            open(path, 'w').close()
+        self.addCleanup(os.remove, new)
+        os.utime(old, (0, 0))
+        clear_old_locks()
+        self.assertEqual((os.path.exists(old), os.path.exists(new)), (False, True))
 
     def test_the_helper_says_which_version_it_is(self):
         write_message(self.p.stdin, {'type': 'ping'})
