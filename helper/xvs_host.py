@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native Messaging host for Tape Deck: runs yt-dlp for the extension."""
-import base64, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, tempfile, threading, time, unicodedata
+import base64, contextlib, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, tempfile, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -37,7 +37,6 @@ DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³])\s
 VERSION = 12  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
-record_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
 running = set()
 logins = set()
@@ -73,7 +72,6 @@ def stop(proc):
 
 
 def wait_for_turn(file):
-    """Hold this file until it is closed. Anyone else who wants it waits."""
     if not WINDOWS:
         return fcntl.flock(file, fcntl.LOCK_EX)
     while True:
@@ -83,8 +81,20 @@ def wait_for_turn(file):
             time.sleep(0.1)
 
 
+def take_turn(name):
+    """Waits until nobody else, in this tab or another, holds this name. Close what it returns to let the next one in."""
+    try:
+        os.makedirs(LOCKS, mode=0o700, exist_ok=True)
+        lock = os.path.join(LOCKS, name + '.lock')
+        turn = os.fdopen(open_ours(lock, os.O_WRONLY | os.O_CREAT), 'w')
+        wait_for_turn(turn)
+        os.utime(turn.fileno() if os.utime in os.supports_fd else lock)  # in use, so not old
+        return turn
+    except OSError:
+        return None
+
+
 def open_ours(path, flags):
-    """Open a file in a folder of ours, but never through a link that someone put there."""
     if not WINDOWS:
         return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
@@ -92,11 +102,10 @@ def open_ours(path, flags):
             raise OSError('a link')
     except FileNotFoundError:
         pass
-    return os.open(path, flags | os.O_BINARY, 0o600)
+    return os.open(path, flags, 0o600)
 
 
 def downloads_folder():
-    """Where this person keeps downloads: it may have been moved, or have a name in their own language."""
     found = ''
     if WINDOWS:
         path = ctypes.c_wchar_p()
@@ -104,7 +113,7 @@ def downloads_folder():
             found = path.value
     elif sys.platform != 'darwin':
         try:
-            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True, timeout=5).stdout).removesuffix('\n')
+            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], stdin=subprocess.DEVNULL, capture_output=True, timeout=5).stdout).removesuffix('\n')
         except (OSError, subprocess.SubprocessError):
             pass
     home = os.path.expanduser('~')
@@ -346,14 +355,7 @@ def download(item, out_dir, cookies=None):
     url = full_link(item['url'])
     post, name = post_id(url), safe_name(item.get('name'))
     # Two tabs fetching one post would share a .part file, so they take turns.
-    try:
-        os.makedirs(LOCKS, mode=0o700, exist_ok=True)
-        lock = os.path.join(LOCKS, post.replace(':', '-') + '.lock')
-        turn = os.fdopen(open_ours(lock, os.O_WRONLY | os.O_CREAT), 'w')
-        wait_for_turn(turn)
-        os.utime(turn.fileno() if os.utime in os.supports_fd else lock)  # in use, so not old
-    except OSError:
-        turn = None
+    turn = take_turn(post.replace(':', '-'))
     try:
         known = recall(out_dir, post)
         if not known['kept'] and item['url'] != url:  # saved when the short link could not be followed?
@@ -439,15 +441,14 @@ def remember(out_dir, post, files, own, name, info, whole=True):
     line = json.dumps({'id': post, 'files': [os.path.basename(f) for f in files], 'own': [os.path.basename(f) for f in own],
                        'name': name, 'whole': whole, 'info': info})
     try:
-        # Appending is not a single step on Windows, so two at once could overwrite each other.
-        with record_lock, os.fdopen(open_ours(os.path.join(out_dir, RECORD), os.O_WRONLY | os.O_CREAT | os.O_APPEND), 'ab') as f:
+        # Appending is not a single step on Windows, so two tabs at once could overwrite each other.
+        with take_turn('record') or contextlib.nullcontext(), os.fdopen(open_ours(os.path.join(out_dir, RECORD), os.O_WRONLY | os.O_CREAT | os.O_APPEND), 'ab') as f:
             f.write(f'\n{line}\n'.encode())  # starts on a new line in case the last write was cut off
     except OSError:
         pass  # the video is saved; it would only be fetched again next time
 
 
 def plain_name(name):
-    """Is this only the name of a file, and not a way to another folder on any system?"""
     return isinstance(name, str) and name not in ('', '.', '..') and not re.search(r'[/\\:\x00]', name)
 
 
@@ -495,7 +496,6 @@ def safe_name(name):
 
 
 def fit(stem, folder, ext):
-    """Shorten a name to what can be stored, with room for a number."""
     stem = stem.encode()[:180].decode(errors='ignore')  # of the 255 bytes a name may have
     if WINDOWS:  # a whole path may have 259 UTF-16 units
         room = 259 - len(os.path.join(folder, ext).encode('utf-16-le')) // 2 - len(' #99 (99)')

@@ -56,7 +56,7 @@ def exe(path, code):
 
 
 # Stands in for the Python the installer downloads, so that these tests stay off the network.
-# A file beside it tells it to fail, to hang, to be broken or to lack XML.
+# A file beside it tells it to fail, to hang, to be broken, to lack XML or to be offline.
 FAKE_PYTHON = r'''
 import os, subprocess, sys, time
 here, said = os.path.dirname(os.path.abspath(sys.argv[0])), ' '.join(sys.argv[1:])
@@ -68,10 +68,13 @@ elif '-m pip' in said:
         f.write(said + ' settings=' + os.environ.get('PIP_CONFIG_FILE', '') + '\n')
     if told('hang'):
         open(os.path.join(here, 'hanging'), 'w').close(); time.sleep(20)
+    if told('offline') and '--force-reinstall' in said:  # without it, pip is content with the version it has
+        sys.exit('ERROR: No matching distribution found for yt-dlp')
     sys.exit('ERROR: No space left on device' if told('fail') else 0)
 elif 'yt-dlp.py' in said and '--version' in said:
     print('2026.12.12')
 elif 'pyexpat' in said:
+    open(os.path.join(here, 'checked'), 'w').close()
     sys.exit(told('noxml'))
 else:
     sys.exit(subprocess.call([sys.executable, *sys.argv[1:]]))
@@ -105,8 +108,10 @@ class WindowsInstallTest(unittest.TestCase):
         self.pack()
         self.curl()
 
-    def pack(self):
+    def pack(self, flag=None):
         """Puts the stand-in Python in the archive, and its checksum in our copy of the installer."""
+        if flag:
+            open(os.path.join(self.tools, 'python', flag), 'w').close()
         self.archive = os.path.join(self.tools, 'python.tar.gz')
         with tarfile.open(self.archive, 'w:gz') as tar:
             tar.add(os.path.join(self.tools, 'python'), 'python')
@@ -151,11 +156,12 @@ target = sys.argv[sys.argv.index('-o') + 1]
     def refused(self, **env):
         done = subprocess.run(**self.command(**env), capture_output=True, timeout=60)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertNotIn('CategoryInfo', done.stderr)  # plain words, not PowerShell's own report
-        return done.stderr
+        self.assertNotIn('CategoryInfo', done.stdout + done.stderr)  # plain words, not PowerShell's own report
+        self.assertNotIn('helper is ready', done.stdout)
+        return done.stdout + done.stderr
 
     def files(self):
-        return sorted(os.path.relpath(os.path.join(d, n), self.app) for d, _, names in os.walk(self.app) for n in names)
+        return sorted(os.path.relpath(os.path.join(d, n), self.app) for d, folders, names in os.walk(self.app) for n in folders + names)
 
     def nothing_was_made(self):
         # PowerShell keeps a folder of its own there.
@@ -175,9 +181,9 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(registered(), encoding='utf-8') as f:
             return json.load(f)
 
-    def start(self):
+    def start(self, **options):
         running = subprocess.Popen(as_chrome_starts_it(self.host()), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={'SystemRoot': SYSTEM, 'XVS_DIR': os.path.join(self.home, 'videos')})
+                                   env={'SystemRoot': SYSTEM, 'XVS_DIR': os.path.join(self.home, 'videos')}, **options)
         for stream in (running.stdin, running.stdout, running.stderr):
             self.addCleanup(stream.close)
         return running
@@ -190,8 +196,8 @@ target = sys.argv[sys.argv.index('-o') + 1]
         running.stdin.close()
         self.assertEqual((running.wait(timeout=20), running.stdout.read(), running.stderr.read()), (0, b'', b''))
 
-    def works(self):
-        running = self.start()
+    def works(self, **options):
+        running = self.start(**options)
         reply = self.ping(running)
         self.assertEqual(reply['ytdlp'], os.path.join(self.current(), 'bin', 'yt-dlp.py'))
         self.assertTrue(reply['ffmpeg'])
@@ -207,6 +213,12 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(host['path'], encoding='ascii') as f:
             self.assertNotIn(self.repo, f.read())
         self.works()
+
+    def test_a_program_in_the_folder_it_is_started_from_is_not_used(self):
+        self.install()
+        for name in ('yt-dlp.py', 'ffmpeg.exe'):
+            open(os.path.join(self.tools, name), 'w').close()
+        self.works(cwd=self.tools)
 
     def test_everything_is_in_one_runtime_folder(self):
         self.install()
@@ -224,11 +236,11 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.assertRegex(self.asked()[0], r'https://github\.com/astral-sh/python-build-standalone/releases/download/\d+/cpython-[\d.]+%2B\d+-x86_64-pc-windows-msvc-')
         with open(os.path.join(self.current(), 'python', 'pip.log')) as f:
             updates = f.read().splitlines()
-        self.assertEqual(len(updates), 2)
+        self.assertEqual(len(updates), 4)
         for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg', 'settings=nul'):
             self.assertIn(option, updates[1])
         with open(os.path.join(first, 'python', 'pip.log')) as f:
-            self.assertEqual(len(f.read().splitlines()), 1)  # the one in use was left as it was
+            self.assertEqual(len(f.read().splitlines()), 2)
         self.works()
 
     def test_an_open_tape_deck_tab_survives_an_update(self):
@@ -237,7 +249,10 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.ping(running)
         self.install()
         self.assertEqual(self.ping(running)['type'], 'ready')
+        with open(os.path.join(self.app, 'run.bat'), 'a') as f:
+            f.write('echo> "%~dp0read-on"\n')
         self.stop(running)
+        self.assertNotIn('read-on', os.listdir(self.app))
         self.works()
 
     def test_two_copies_take_turns_with_one_post(self):
@@ -289,9 +304,19 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.assertEqual(self.files(), before)
         self.works()
 
+    def test_an_update_without_internet_does_not_claim_to_have_worked(self):
+        self.install()
+        self.tell('offline')
+        self.curl('sys.exit(6)')
+        before = self.files()
+        self.assertIn('internet connection', self.refused())
+        self.assertEqual(self.files(), before)
+        self.works()
+
     def test_a_failed_update_says_so_and_leaves_the_install_working(self):
         self.install()
         self.tell('fail')
+        self.pack('fail')
         before = self.files()
         said = self.refused()
         self.assertIn('ERROR: No space left on device', said)
@@ -302,6 +327,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
     def test_an_update_that_does_not_run_is_not_used(self):
         self.install()
         self.tell('noxml')
+        self.pack('noxml')
         before = self.files()
         self.assertIn('does not run on this computer', self.refused())
         self.assertEqual(self.files(), before)
@@ -318,6 +344,92 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.install()
         self.assertEqual(len(self.asked()), 4)
 
+    def test_a_damaged_copy_is_replaced_by_a_fresh_one(self):
+        self.install()
+        damage = [lambda: self.tell('fail'), lambda: self.tell('noxml'),
+                  lambda: shutil.rmtree(os.path.join(self.current(), 'python', 'Lib', 'site-packages', 'imageio_ffmpeg'))]
+        for times, harm in enumerate(damage, 2):
+            with self.subTest(times):
+                harm()
+                self.install()
+                self.assertEqual(len(self.asked()), times)
+                self.works()
+
+    def test_a_copy_that_cannot_be_deleted_does_not_keep_the_others(self):
+        self.install()
+        locked, other = (os.path.join(self.app, 'runtime-3.12.0.' + n) for n in 'ab')
+        for folder in (locked, other):
+            os.makedirs(folder)
+            open(os.path.join(folder, 'file'), 'w').close()
+            os.utime(folder, (time.time() - 7200,) * 2)
+        with open(os.path.join(locked, 'file')):
+            self.assertIn('helper is ready', self.install())
+        self.assertEqual([os.path.exists(f) for f in (locked, other)], [True, False])
+
+    def test_a_run_bat_in_use_stops_it_and_nothing_changes(self):
+        self.install()
+        before = self.files()
+        with open(os.path.join(self.app, 'run.bat')):
+            said = self.refused()
+        self.assertIn('Nothing was changed', said)
+        self.assertIn('run this again', said)
+        self.assertEqual(self.files(), before)
+        self.works()
+
+    def test_a_run_bat_in_use_for_a_moment_is_no_problem(self):
+        self.install()
+        first = self.current()
+        os.remove(os.path.join(first, 'python', 'checked'))
+        with subprocess.Popen(**self.command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as running:
+            with open(os.path.join(self.app, 'run.bat')):
+                while not any(n.endswith('checked') for n in self.files()) and running.poll() is None:
+                    time.sleep(0.05)
+                time.sleep(1.5)
+            said = running.communicate(timeout=30)
+        self.assertEqual(running.returncode, 0, said)
+        self.assertNotEqual(self.current(), first)
+        self.assertNotIn('.old', ' '.join(self.files()))
+        self.works()
+
+    def test_a_failure_after_the_switch_keeps_the_new_copy(self):
+        in_the_way = os.path.join(self.app, 'dev.godofshinobi.xvs.json')
+        os.makedirs(in_the_way)
+        said = self.refused()
+        self.assertNotIn('Nothing was changed', said)
+        self.assertIn('again to finish', said)
+        self.assertTrue(os.path.exists(os.path.join(self.current(), 'xvs_host.py')))
+        self.assertIsNone(registered())
+        os.rmdir(in_the_way)
+        self.install()
+        self.works()
+
+    def test_two_installers_at_once_keep_each_others_copies(self):
+        with subprocess.Popen(**self.command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as running:
+            path = os.path.join(self.app, 'run.bat')
+            while not os.path.exists(path) and running.poll() is None:
+                time.sleep(0.01)
+            with open(path + '.other', 'w') as f:
+                f.write('@echo off\nrem runtime: runtime-of-the-other\n')
+            os.replace(path + '.other', path)
+            said = ''.join(running.communicate(timeout=30))
+        self.assertEqual(running.returncode, 0, said)
+        self.assertIn('helper is ready', said)
+        self.assertNotIn('Nothing was changed', said)
+        self.assertEqual(len(self.runtimes()), 1)
+        self.assertEqual(os.path.basename(self.current()), 'runtime-of-the-other')
+
+    def test_a_computer_that_limits_powershell_is_told_so(self):
+        limited = self.command()
+        limited['args'] = [POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+                           f"$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; & '{self.script}'; exit $LASTEXITCODE"]
+        done = subprocess.run(**limited, capture_output=True, timeout=60)
+        said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 1, said)
+        self.assertIn('This computer does not let the installer run', said)
+        self.assertIn('Nothing was changed', said)
+        self.assertNotIn('CategoryInfo', said)
+        self.nothing_was_made()
+
     def test_stopping_it_by_hand_cleans_up_and_does_not_blame_the_internet(self):
         self.install()
         self.tell('hang')
@@ -330,7 +442,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
             press = ('import ctypes, sys; k = ctypes.windll.kernel32; k.FreeConsole(); k.AttachConsole(int(sys.argv[1])); '
                      'k.SetConsoleCtrlHandler(None, True); sys.exit(not k.GenerateConsoleCtrlEvent(0, 0))')
             subprocess.run([sys.executable, '-c', press, str(running.pid)], check=True, timeout=20)
-            said = running.communicate(timeout=20)[1]
+            said = ''.join(running.communicate(timeout=20))
         self.assertIn('Stopped. Nothing was changed.', said)
         self.assertNotIn('internet', said)
         self.assertEqual(self.files(), before)

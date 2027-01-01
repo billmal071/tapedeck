@@ -1,6 +1,6 @@
 """One real install in a home of its own, then the installed helper saves a video and Chrome talks to it.
 
-Downloads about 60 MB, so `unittest discover` leaves it out. Run: python3 -m unittest tests.real_install
+Downloads 60 to 120 MB, so `unittest discover` leaves it out. Run: python3 -m unittest tests.real_install
 """
 import base64, functools, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
 
