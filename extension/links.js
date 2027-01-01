@@ -1,4 +1,5 @@
 // One entry per kind of link: what it looks like, and the id and tidy link we use for it.
+// An id also ends where the next link starts, as links are often pasted with nothing between them.
 // The helper checks the tidy links again (SITES in helper/tapedeck.py).
 const KINDS = [
   [/https?:\/\/(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/gi,
@@ -7,11 +8,11 @@ const KINDS = [
     (user, id) => [`tiktok:${id}`, `https://www.tiktok.com/${user}/video/${id}`]],
   [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/(?:v|embed(?:\/v\d)?)\/(\d+)/gi,
     (id) => [`tiktok:${id}`, `https://www.tiktok.com/@/video/${id}`]],
-  [/https?:\/\/(vm|vt)\.tiktok\.com\/(\w+)/gi,
+  [/https?:\/\/(vm|vt)\.tiktok\.com\/(\w+?)(?=https?:\/\/|\W|$)/gi,
     (host, code) => [`tiktok:${code}`, `https://${host.toLowerCase()}.tiktok.com/${code}`]],
-  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/t\/(\w+)/gi,
+  [/https?:\/\/(?:www\.|m\.)?tiktok\.com\/t\/(\w+?)(?=https?:\/\/|\W|$)/gi,
     (code) => [`tiktok:${code}`, `https://www.tiktok.com/t/${code}`]],
-  [/https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:(?!share\/)[\w.]+\/)?(p|tv|reel)s?\/(?!audio\/)([\w-]+)/gi,
+  [/https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:(?!share\/)[\w.]+\/)?(p|tv|reel)s?\/(?!audio\/)([\w-]+?)(?=https?:\/\/|[^\w-]|$)/gi,
     (type, code) => [`instagram:${code}`, `https://www.instagram.com/${type.toLowerCase()}/${code}`]],
   [/https?:\/\/(?:(?:(?:www|m|music)\.)?youtube(?:-nocookie)?\.com\/(?:(?:watch\/?)?\?(?:[^\s#?]*?&(?:amp;)?)?v=|(?:shorts|live|embed|v|e|watch)\/)|youtu\.be\/(?:watch\?v=)?)(?!videoseries|live_stream)([\w-]{11})(?:(?![\w-])|(?=https?:\/\/))/gi,
     (id) => [`youtube:${id}`, `https://www.youtube.com/watch?v=${id}`]],

@@ -52,6 +52,14 @@ test('reads every form of a YouTube link', () => {
     assert.deepEqual(parseLinks(`look ${link} nice`), [{ id: 'youtube:aqz-KE-bpKQ', url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' }], link);
   }
 });
+test('reads TikTok short links and Instagram links pasted with nothing between them', () => {
+  const ids = (text) => parseLinks(text).map(({ id }) => id);
+  assert.deepEqual(ids('https://vt.tiktok.com/ZSabc123/https://vm.tiktok.com/ZMdef456https://www.tiktok.com/t/ZTghi789https://x.com/a/status/1'),
+    ['tiktok:ZSabc123', 'tiktok:ZMdef456', 'tiktok:ZTghi789', '1']);
+  assert.deepEqual(ids('https://www.instagram.com/reel/C_a-b1https://www.instagram.com/p/Dhttp9http://instagram.com/tv/E2'),
+    ['instagram:C_a-b1', 'instagram:Dhttp9', 'instagram:E2']);
+});
+
 test('reads YouTube links pasted with nothing between them', () => {
   const t = 'https://youtu.be/aqz-KE-bpKQhttps://www.youtube.com/watch?v=YE7VzlLtp-4http://youtu.be/jNQXAC9IVRwHTTPS://vimeo.com/1';
   assert.deepEqual(parseLinks(t).map((l) => l.id), ['youtube:aqz-KE-bpKQ', 'youtube:YE7VzlLtp-4', 'youtube:jNQXAC9IVRw']);
