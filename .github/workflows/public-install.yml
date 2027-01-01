@@ -15,40 +15,29 @@ permissions:
   contents: read
 
 jobs:
-  online:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    outputs:
-      commit: ${{ steps.look.outputs.commit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      # On Mondays and by hand there is no commit to wait for: it takes what people get that day.
-      - id: look
-        env:
-          PUBLISHED: ${{ inputs.published }}
-        run: |
-          commit="$(bash tests/online.sh "$PUBLISHED")"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-
   install:
-    needs: online
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.online.outputs.commit }}
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      # On Mondays and by hand there is no commit to wait for: it takes what people get that day.
+      - name: Wait for the website, and check out the version it has
+        shell: bash
+        env:
+          PUBLISHED: ${{ inputs.published }}
+        run: |
+          commit="$(bash tests/online.sh "$PUBLISHED")"
+          git checkout -q "$commit"
       - name: Run the line for Mac and Linux
         if: runner.os != 'Windows'
         shell: bash

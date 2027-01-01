@@ -12,7 +12,7 @@
     $folder = "$env:USERPROFILE\Tape Deck for Chrome"
     $work = "$env:LOCALAPPDATA\tape-deck-" + [IO.Path]::GetRandomFileName().Substring(0, 8)
     $no_download = 'Could not download Tape Deck. Check your internet connection, then run this again. Nothing was changed.'
-    $done = $false
+    $done = $made = $false
 
     Push-Location
     try {
@@ -41,13 +41,11 @@
         # Last, so that a failed update leaves the extension and the helper matching. Over the old one, so that
         # nothing else someone keeps in that folder is lost.
         try {
-            [IO.Directory]::CreateDirectory($folder) | Out-Null
+            # This fails if something has appeared there since we looked. Then it is not ours to remove.
+            if (-not $there) { New-Item -ItemType Directory -Path $folder | Out-Null; $made = $true }
             Get-ChildItem -LiteralPath "$work\extension" -Force | Copy-Item -Destination $folder -Recurse -Force
         } catch {
-            $why = $_.Exception.Message
-            # Half a folder would look like someone else's the next time.
-            if (-not $there) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
-            throw "The helper is ready, but the extension could not be copied to $folder. $why Once that is solved, run this again. If something has that folder open, close it first."
+            throw "The helper is ready, but the extension could not be copied to $folder. $($_.Exception.Message) Once that is solved, run this again. If something has that folder open, close it first."
         }
         $done = $true
     } catch {
@@ -55,6 +53,8 @@
     } finally {
         Pop-Location
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        # Half of a new folder would look like someone else's the next time.
+        if ($made -and -not $done) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
         $global:LASTEXITCODE = [int](-not $done)
     }
     # Not from the temporary folder: Windows would then keep that folder for as long as Explorer is open.

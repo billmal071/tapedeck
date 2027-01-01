@@ -17,8 +17,9 @@ main() {
   if [ -e "$folder" ]; then place="$folder" first=no; fi
   [ -w "$place" ] || stop "Tape Deck may not change $place. Nothing was changed."
 
-  work="$(mktemp -d)"
-  trap 'rm -rf "$work"' EXIT
+  work="$(mktemp -d)" made=
+  # Half of a new folder would look like someone else's the next time.
+  trap 'rm -rf "$work" ${made:+"$made"}' EXIT
   curl -fsSL --proto '=https' --retry 2 --connect-timeout 20 -o "$work/tape-deck.tar.gz" https://tapedeck.godofshinobi.dev/tape-deck.tar.gz \
     && tar -xzf "$work/tape-deck.tar.gz" -C "$work" 2>/dev/null \
     || stop "Could not download Tape Deck. Check your internet connection, then run this again. Nothing was changed."
@@ -27,11 +28,10 @@ main() {
 
   # Last, so that a failed update leaves the extension and the helper matching. Over the old one, so that
   # nothing else someone keeps in that folder is lost.
-  if ! { mkdir -p "$folder" && cp -Rf "$work/extension/." "$folder"; }; then
-    # Half a folder would look like someone else's the next time.
-    if [ "$first" = yes ]; then rm -rf "$folder"; fi
-    stop "The helper is ready, but the extension could not be copied to $folder. The reason is above. Once that is solved, run this again."
-  fi
+  # mkdir fails if something has appeared there since we looked. Then it is not ours to remove.
+  { { [ "$first" = no ] || { mkdir "$folder" && made="$folder"; }; } && cp -Rf "$work/extension/." "$folder"; } \
+    || stop "The helper is ready, but the extension could not be copied to $folder. The reason is above. Once that is solved, run this again."
+  made=
   if [ "$(uname -s)" = Darwin ]; then open -R "$folder" 2>/dev/null || true; else xdg-open "$HOME" >/dev/null 2>&1 || true; fi
 }
 main
