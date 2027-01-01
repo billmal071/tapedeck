@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # In a private repository macOS minutes cost ten times as much, so there only main is tried on it.
-        os: ${{ fromJSON(github.event.repository.private && github.ref != 'refs/heads/main' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        # An Intel Mac, because GitHub can be out of the other kind for a long time.
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Extension
-        run: node --test --test-timeout=60000 "tests/*.test.mjs"
+        run: node --test --test-timeout=120000 "tests/*.test.mjs"
       - name: Helper
         if: ${{ !cancelled() }}
         run: python -m unittest tests.test_host

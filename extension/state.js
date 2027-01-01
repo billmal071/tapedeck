@@ -80,7 +80,7 @@ export const tabTitle = (rows) =>
 export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
-// Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
+// Bump with VERSION in helper/tapedeck.py: the installed helper is a copy that can fall behind.
 export const HELPER_VERSION = 12;
 export const OUTDATED = 'The helper is out of date. Run the Tape Deck installer again, then reload this page.';
 export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run the Tape Deck installer again, then reload this page.';

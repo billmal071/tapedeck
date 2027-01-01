@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a security problem
-    url: https://github.com/billmal071/x-video-saver/security/advisories/new
+    url: https://github.com/billmal071/tapedeck/security/advisories/new
     about: Privately, so it can be fixed before others know.

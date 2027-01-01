@@ -18,9 +18,9 @@ To update, put the new folder in place of the old one, run the installer again a
 To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's. Your videos stay in Downloads.
 - **Mac:** in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck`.
 - **Windows:** paste `%LOCALAPPDATA%` in the address bar of File Explorer and delete the `Tape Deck` folder there.
-- **Linux:** `~/.local/share/tape-deck`.
+- **Linux:** `~/.local/share/tapedeck`.
 
-A note telling Chrome where the helper was stays behind, and does nothing without it. It is called `dev.godofshinobi.xvs`, in Chrome's `NativeMessagingHosts` folder, or in the registry on Windows.
+A note telling Chrome where the helper was stays behind, and does nothing without it. It is called `dev.godofshinobi.tapedeck`, in Chrome's `NativeMessagingHosts` folder, or in the registry on Windows.
 
 ## Use
 Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Tape Deck` in your Downloads folder. Keep the tab open until they finish.

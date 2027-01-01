@@ -16,7 +16,7 @@ class PublicInstallTest(real_install.RealInstallTest):
         cls.addClassCleanup(folder.cleanup)
         cls.home = folder.name
         chrome = '~/Library/Application Support/Google/Chrome' if sys.platform == 'darwin' else '~/.config/google-chrome'
-        cls.registration = windows.registered() if windows.WINDOWS else os.path.expanduser(chrome + '/NativeMessagingHosts/dev.godofshinobi.xvs.json')
+        cls.registration = windows.registered() if windows.WINDOWS else os.path.expanduser(chrome + '/NativeMessagingHosts/dev.godofshinobi.tapedeck.json')
         cls.look()
 
     def test_it_is_the_version_in_this_repository(self):
@@ -28,7 +28,7 @@ class PublicInstallTest(real_install.RealInstallTest):
         for folder, _, names in os.walk(ours):
             for path in (os.path.relpath(os.path.join(folder, name), ours) for name in names):
                 self.assertEqual(content(os.path.expanduser('~/Tape Deck for Chrome'), path), content(ours, path), path)
-        self.assertEqual(content(self.runtime, 'xvs_host.py'), content(ROOT, 'helper', 'xvs_host.py'))
+        self.assertEqual(content(self.runtime, 'tapedeck.py'), content(ROOT, 'helper', 'tapedeck.py'))
 
 
 if __name__ == '__main__':

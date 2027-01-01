@@ -48,14 +48,16 @@ const box = (selector) => run(`
   const el = document.querySelector('${selector}'); el.scrollIntoView({ block: 'center' });
   const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, top: r.top, bottom: r.bottom };`);
 
+const ended = () => chrome.signalCode ?? chrome.exitCode?.toString(); // nothing while it runs
+
 before(async () => {
   if (!CHROME) return;
-  profile = mkdtempSync(join(tmpdir(), 'xvs-chrome-'));
+  profile = mkdtempSync(join(tmpdir(), 'tapedeck-chrome-'));
   chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   // The first start on one of GitHub's computers can take more than ten seconds.
-  for (let i = 0; i < 900 && chrome.exitCode === null && !existsSync(portFile); i++) await wait(50);
-  assert.ok(existsSync(portFile), chrome.exitCode === null ? 'Chrome did not start in 45 seconds' : `Chrome stopped with ${chrome.exitCode}`);
+  for (let i = 0; i < 900 && !ended() && !existsSync(portFile); i++) await wait(50);
+  assert.ok(existsSync(portFile), ended() ? `Chrome stopped with ${ended()}` : 'Chrome did not start in 45 seconds');
   await wait(100);
   const port = readFileSync(portFile, 'utf8').split('\n')[0];
   const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
@@ -75,9 +77,11 @@ before(async () => {
 after(async () => {
   socket?.close();
   if (!chrome) return;
-  const gone = new Promise((resolve) => { chrome.once('exit', resolve); });
-  chrome.kill();
-  await gone;
+  if (!ended()) {
+    const gone = new Promise((resolve) => { chrome.once('exit', resolve); });
+    chrome.kill();
+    await gone;
+  }
   rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 

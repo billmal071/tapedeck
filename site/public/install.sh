@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs or updates Tape Deck: curl -fsSL https://tapedeck.godofshinobi.dev/install.sh | bash
-# The code is at https://github.com/billmal071/x-video-saver
+# The code is at https://github.com/billmal071/tapedeck
 set -euo pipefail
 
 stop() { echo "$1" >&2; exit 1; }
@@ -20,8 +20,8 @@ main() {
   work="$(mktemp -d)" made=
   # Half of a new folder would look like someone else's the next time.
   trap 'rm -rf "$work" ${made:+"$made"}' EXIT
-  curl -fsSL --proto '=https' --retry 2 --connect-timeout 20 -o "$work/tape-deck.tar.gz" https://tapedeck.godofshinobi.dev/tape-deck.tar.gz \
-    && tar -xzf "$work/tape-deck.tar.gz" -C "$work" 2>/dev/null \
+  curl -fsSL --proto '=https' --retry 2 --connect-timeout 20 -o "$work/tapedeck.tar.gz" https://tapedeck.godofshinobi.dev/tapedeck.tar.gz \
+    && tar -xzf "$work/tapedeck.tar.gz" -C "$work" 2>/dev/null \
     || stop "Could not download Tape Deck. Check your internet connection, then run this again. Nothing was changed."
 
   bash "$work/helper/install.sh" "$folder" < /dev/null
