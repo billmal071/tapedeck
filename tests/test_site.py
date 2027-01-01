@@ -459,14 +459,20 @@ shutil.copy({download!r}, sys.argv[sys.argv.index('-o') + 1])
 
     def test_what_appears_there_during_the_install_is_left_alone(self):
         video = os.path.join(self.folder, 'my holiday.mp4')
-        self.curl(os.path.join(SITE, 'tape-deck.tar.gz'), also=f"import os; os.mkdir({self.folder!r}); open({video!r}, 'w').close()")
-        for before in ('', 'function Copy-Item { throw "The disk is full." };'):
-            with self.subTest(before):
-                done = self.install(before)
-                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-                self.assertIn('run this again', done.stdout)
-                self.assertEqual(os.listdir(self.folder), ['my holiday.mp4'])
-                os.remove(video); os.rmdir(self.folder)
+        folder, file = f'os.mkdir({self.folder!r}); open({video!r}, "w").close()', f'open({self.folder!r}, "w").close()'
+        for appears in (folder, file):
+            self.curl(os.path.join(SITE, 'tape-deck.tar.gz'), also='import os; ' + appears)
+            for before in ('', 'function Copy-Item { throw "The disk is full." };'):
+                with self.subTest(appears, before=before):
+                    done = self.install(before)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertIn('run this again', done.stdout)
+                    if appears is file:
+                        self.assertTrue(os.path.isfile(self.folder))
+                        os.remove(self.folder)
+                    else:
+                        self.assertEqual(os.listdir(self.folder), ['my holiday.mp4'])
+                        os.remove(video); os.rmdir(self.folder)
 
     def test_a_folder_that_cannot_be_changed_is_noticed_before_anything_is(self):
         self.assertEqual(self.install().returncode, 0)
