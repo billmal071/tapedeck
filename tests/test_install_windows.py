@@ -240,7 +240,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(os.path.join(self.current(), 'python', 'pip.log')) as f:
             updates = f.read().splitlines()
         self.assertEqual(len(updates), 4)
-        for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg deno settings=nul'):  # an update leaves what it does not name as it is
+        for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg deno settings=nul'):
             self.assertIn(option, updates[1])
         with open(os.path.join(first, 'python', 'pip.log')) as f:
             self.assertEqual(len(f.read().splitlines()), 2)
