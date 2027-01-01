@@ -295,6 +295,20 @@ target = sys.argv[sys.argv.index('-o') + 1]
         self.nothing_was_made()
         self.assertIsNone(registered())
 
+    def test_a_switch_that_fails_half_way_is_undone(self):
+        self.install()
+        before = self.files()
+        # As Windows can: the old file is set aside and the new one never comes.
+        self.change(re.escape('[IO.File]::Replace($from, $to, "$from.old")'), '[IO.File]::Move($to, "$from.old"); throw "half way"')
+        self.assertIn('Nothing was changed', self.refused())
+        self.assertEqual(self.files(), before)
+        self.works()
+
+    def test_a_folder_that_cannot_be_made_is_explained_once(self):
+        said = self.refused(LOCALAPPDATA=r'Q:\nowhere')
+        self.assertIn('Nothing was changed', said)
+        self.assertNotIn('CategoryInfo', said)
+
     def test_no_internet_leaves_an_earlier_install_working(self):
         self.install()
         before = self.files()

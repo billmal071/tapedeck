@@ -241,6 +241,11 @@ class PageTest(unittest.TestCase):
             const link='https://x.com/a/status/1'; for (let i=20;i<=link.length;i++) { type(link.slice(0,i)); await wait(5); }
             type(link+' '); await wait(5); type(link+'  '); await wait(5); ok('quiet while the words stay the same: '+said, said<=2);''')
 
+    def test_a_second_no_is_said_again(self):
+        self.run_page('''answer=false; $('cookies').click(); await wait(); ok('said', $('notice').textContent.includes('stays off'));
+            let said=0; new MutationObserver(()=>said+=$('notice').textContent.includes('stays off')).observe($('notice'),{childList:true});
+            $('cookies').click(); await wait(); ok('again', said===1);''')
+
     def test_a_note_about_links_goes_when_links_are_handed_back(self):
         self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'downloading',percent:5});
             type('hello'); ok('said', $('notice').textContent.startsWith('No video links')); host.drop(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});

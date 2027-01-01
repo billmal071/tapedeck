@@ -45,6 +45,10 @@ class RealInstallTest(unittest.TestCase):
             subprocess.run(['bash', os.path.join(ROOT, 'helper', 'install.sh')], env={'HOME': cls.home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}, check=True)
             cls.registration = os.path.join(cls.home, 'Library/Application Support/Google/Chrome' if sys.platform == 'darwin' else '.config/google-chrome',
                                             'NativeMessagingHosts', 'dev.godofshinobi.xvs.json')
+        cls.look()
+
+    @classmethod
+    def look(cls):
         with open(cls.registration, encoding='utf-8') as f:
             cls.host = json.load(f)
         with open(cls.host['path'], encoding='utf-8') as f:

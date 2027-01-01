@@ -1,8 +1,7 @@
 name: CI
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call: # from publish.yml, for what reaches main
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS minutes cost ten times as much, so only what reaches main is tried there.
-        os: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        # In a private repository macOS minutes cost ten times as much, so there only main is tried on it.
+        os: ${{ fromJSON(github.event.repository.private && github.ref != 'refs/heads/main' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -33,6 +32,9 @@ jobs:
       - name: Installers
         if: ${{ !cancelled() }}
         run: python -m unittest tests.test_install tests.test_install_linux tests.test_install_windows
+      - name: Website and its install lines
+        if: ${{ !cancelled() }}
+        run: python -m unittest tests.test_site
       - name: Page in Chrome
         if: ${{ !cancelled() }}
         run: python -m unittest tests.test_page

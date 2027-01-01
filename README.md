@@ -2,6 +2,8 @@
 
 Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
 
+The easy way to get it, with a demo to try first: https://tapedeck.godofshinobi.dev
+
 ## Install (once)
 For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder. You do not need to be an administrator.
 1. On GitHub press **Code**, then **Download ZIP**, and double-click the file (on Windows, right-click it and choose **Extract All**). Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
@@ -17,6 +19,8 @@ To remove it, take it out of `chrome://extensions` and delete its folder, and th
 - **Mac:** in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck`.
 - **Windows:** paste `%LOCALAPPDATA%` in the address bar of File Explorer and delete the `Tape Deck` folder there.
 - **Linux:** `~/.local/share/tape-deck`.
+
+A note telling Chrome where the helper was stays behind, and does nothing without it. It is called `dev.godofshinobi.xvs`, in Chrome's `NativeMessagingHosts` folder, or in the registry on Windows.
 
 ## Use
 Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Tape Deck` in your Downloads folder. Keep the tab open until they finish.
@@ -34,7 +38,12 @@ Posts on X, videos on TikTok (short links too), and posts and reels on Instagram
 ## Tests
 `node --test "tests/*.test.mjs"` and `python3 -m unittest discover tests`
 
-`python3 -m unittest tests.real_install` installs for real in a temporary folder, saves a video made on the spot and starts the helper from Chrome. GitHub runs all of these on Linux and Windows for every pull request, and on a Mac too once it is on `main`.
+`python3 -m unittest tests.real_install` installs for real in a temporary folder, saves a video made on the spot and starts the helper from Chrome. GitHub runs all of these on Linux, Windows and a Mac for every pull request.
+
+What reaches `main` is tested again and published to the website. Then, and every Monday, the public install line is tried on all three. GitHub pauses the Monday runs after 60 days without changes here.
 
 ## Notifications
 Chrome shows one when a batch finishes. If none appears, allow notifications for Chrome in your system's settings.
+
+## Licence
+MIT. The fonts on the website have their own licences, in `site/public/fonts`.

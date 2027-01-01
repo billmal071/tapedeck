@@ -389,6 +389,7 @@ $('cookies').addEventListener('change', async () => {
     note({ login: '' });
     return showLogin(false);
   }
+  note({ login: '' }); // so that a second no is read out too
   const allowed = await chrome.permissions.request(LOGIN).catch(() => false);
   showLogin(allowed);
   note({ login: allowed ? '' : 'Chrome did not get permission to share your login, so it stays off.' });

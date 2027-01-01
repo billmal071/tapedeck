@@ -1,0 +1,6 @@
+/* The page around the demo already has the name, the wallpaper and the footer. */
+body { min-height: 0; background: none; }
+body > header, footer { display: none; }
+main { padding-top: 36px; }
+.set, main { padding-inline: 15px; }
+.who { pointer-events: none; }

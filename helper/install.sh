@@ -4,6 +4,7 @@
 set -euo pipefail
 unset CDPATH  # it makes cd print
 here="$(cd "$(dirname "$0")" && pwd)"
+folder="${1:-$(cd "$here/../extension" && pwd)}"  # where the person will find the extension
 
 # A Python that runs from any folder: https://github.com/astral-sh/python-build-standalone
 python_version=3.13.18+20261215
@@ -185,4 +186,4 @@ else
   [ -z "$sealed" ] || echo "Note: $advice"
   echo "First time? Turn on Developer mode there, click Load unpacked and choose this folder:"
 fi
-(cd "$here/../extension" && pwd)
+echo "$folder"

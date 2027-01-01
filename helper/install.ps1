@@ -1,5 +1,6 @@
 # Sets up Tape Deck's helper. Everything it needs goes in its own folder, and Chrome is told where that is.
 # Run it again to update: a new copy is made beside the old one, and Chrome moves to it once it works.
+param([string] $folder)  # where the person will find the extension, when that is not beside this
 $ErrorActionPreference = 'Stop'
 
 # A Python that runs from any folder: https://github.com/astral-sh/python-build-standalone
@@ -145,7 +146,7 @@ try {
 
     Write-Host "Tape Deck's helper is ready. Next, in Chrome: open chrome://extensions and reload Tape Deck."
     Write-Host 'First time? Turn on Developer mode there, click Load unpacked and choose this folder:'
-    Write-Host ([IO.Path]::GetFullPath("$PSScriptRoot\..\extension"))
+    Write-Host $(if ($folder) { $folder } else { [IO.Path]::GetFullPath("$PSScriptRoot\..\extension") })
     $finished = $true
 } catch {
     $failed = $_.Exception.Message
@@ -160,7 +161,7 @@ try {
     }
     if ($new -and -not $switched) {
         Remove-Item -LiteralPath "$app\$new" -Recurse -Force -ErrorAction SilentlyContinue
-        if (-not (Get-ChildItem -LiteralPath $app -Force)) { Remove-Item -LiteralPath $app }
+        if ((Test-Path -LiteralPath $app) -and -not (Get-ChildItem -LiteralPath $app -Force)) { Remove-Item -LiteralPath $app }
     }
 }
 if ($failed) { exit 1 }

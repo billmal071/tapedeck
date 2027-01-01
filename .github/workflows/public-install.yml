@@ -1,0 +1,50 @@
+name: Public install
+
+on:
+  workflow_call:
+    inputs:
+      published:
+        description: The commit that was just published
+        required: true
+        type: string
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1' # every Monday: the installer fetches the latest yt-dlp, which changes often
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # On Mondays and by hand there is no commit to wait for: it takes what people get that day.
+      - name: Wait for the website, and check out the version it has
+        shell: bash
+        env:
+          PUBLISHED: ${{ inputs.published }}
+        run: |
+          commit="$(bash tests/online.sh "$PUBLISHED")"
+          git checkout -q "$commit"
+      - name: Run the line for Mac and Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: curl -fsSL https://tapedeck.godofshinobi.dev/install.sh | bash
+      - name: Run the line for Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: irm https://tapedeck.godofshinobi.dev/install.ps1 | iex
+      - name: Check that it works
+        run: python -m unittest -v tests.public_install

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tape Deck: save videos from X, TikTok and Instagram</title>
+  <meta name="description" content="A free Chrome extension for Mac, Windows and Linux. Paste links from X, TikTok or Instagram, press one button, and the videos are saved on your computer.">
+  <meta name="theme-color" content="#2433b8">
+  <link rel="canonical" href="https://tapedeck.godofshinobi.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tapedeck.godofshinobi.dev/">
+  <meta property="og:title" content="Tape Deck">
+  <meta property="og:description" content="Paste links from X, TikTok or Instagram. Press one button. Watch the videos whenever you like.">
+  <meta property="og:image" content="https://tapedeck.godofshinobi.dev/social.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.png">
+  <link rel="preload" href="fonts/jost-latin-wght-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#install">Skip to installing</a>
+
+  <header class="hero">
+    <h1>Tape Deck</h1>
+    <p class="lead">Save videos from X, TikTok and Instagram to your computer. Paste the links, press the button, watch them whenever you like.</p>
+    <p class="act"><a class="button" href="#install">Install it for free</a></p>
+    <p class="phone" hidden>Tape Deck runs in Chrome on a computer. Open this page there to install it.</p>
+  </header>
+
+  <section class="demo" aria-labelledby="try">
+    <h2 id="try">Try it here. <span hidden>Press the yellow button.</span></h2>
+    <noscript><p class="lead">The demo needs JavaScript, which is switched off in this browser.</p></noscript>
+    <iframe id="demo" src="demo/" title="Tape Deck, demo version"></iframe>
+  </section>
+
+  <main>
+    <section id="install" class="leaflet" aria-labelledby="install-title">
+      <div class="front">
+        <h2 id="install-title">Setting up your Tape Deck</h2>
+        <p>You need Google Chrome and about 500 MB of free space. Allow five minutes, most of it waiting.</p>
+        <fieldset>
+          <legend>Your computer</legend>
+          <label><input type="radio" name="system" id="mac" checked><span>Mac</span></label>
+          <label><input type="radio" name="system" id="windows"><span>Windows</span></label>
+          <label><input type="radio" name="system" id="linux"><span>Linux</span></label>
+        </fieldset>
+      </div>
+      <ol>
+        <li>
+          <svg viewBox="0 0 240 150" aria-hidden="true"><rect x="22" y="18" width="196" height="114" rx="10"/><path d="M22 42h196"/><circle cx="37" cy="30" r="3.5"/><circle cx="50" cy="30" r="3.5"/><circle cx="63" cy="30" r="3.5"/><path d="M40 62l10 8-10 8M58 80h22"/><rect class="lit" x="40" y="94" width="160" height="20" rx="4"/></svg>
+          <h3>Run the installer</h3>
+          <p class="mac">Press <kbd>⌘</kbd> and <kbd>Space</kbd>, type <b>Terminal</b> and press <kbd>Return</kbd>. Paste this line there and press <kbd>Return</kbd>.</p>
+          <p class="windows">Press the <kbd>Windows</kbd> key, type <b>PowerShell</b> and press <kbd>Enter</kbd>. Paste this line there and press <kbd>Enter</kbd>.</p>
+          <p class="linux">Open a terminal, paste this line and press <kbd>Enter</kbd>.</p>
+          <div class="line mac linux"><code>curl -fsSL https://tapedeck.godofshinobi.dev<wbr>/install.sh | bash</code><button type="button" hidden>Copy</button></div>
+          <div class="line windows"><code>irm https://tapedeck.godofshinobi.dev<wbr>/install.ps1 | iex</code><button type="button" hidden>Copy</button></div>
+          <p>It makes a folder called <b>Tape Deck for Chrome</b> and shows you where it is. Leave it there.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 240 150" aria-hidden="true"><rect x="22" y="18" width="196" height="114" rx="10"/><path d="M22 46h196"/><rect x="34" y="26" width="120" height="13" rx="6.5"/><path d="M36 66h60M36 84h44"/><rect class="lit" x="160" y="58" width="44" height="22" rx="11"/><circle cx="193" cy="69" r="7"/></svg>
+          <h3>Open Chrome's extensions page</h3>
+          <p>Type <b>chrome://extensions</b> in the address bar and press <kbd class="mac">Return</kbd><kbd class="windows linux">Enter</kbd>. Then turn on <b>Developer mode</b>, at the top right.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 240 150" aria-hidden="true"><rect x="92" y="18" width="126" height="114" rx="10"/><path d="M92 42h126"/><path class="lit" d="M20 74h24l7 8h37v40H20z"/><path d="M96 102c26 4 46-2 58-20m0 0l-15 4m15-4l1 16"/></svg>
+          <h3>Drop the folder in</h3>
+          <p>Drag <b>Tape Deck for Chrome</b> onto that page. Or click <b>Load unpacked</b> and choose the folder.</p>
+        </li>
+        <li>
+          <svg viewBox="0 0 240 150" aria-hidden="true"><rect x="22" y="44" width="196" height="44" rx="10"/><rect x="34" y="57" width="96" height="18" rx="9"/><path d="M150 58h7a5 5 0 0 1 10 0h7v7a5 5 0 0 1 0 10v3h-24z"/><rect class="lit" x="184" y="56" width="26" height="20" rx="3"/><circle cx="191.500" cy="66" r="2.500"/><circle cx="202.500" cy="66" r="2.500"/><path d="M197 122V96m0 0l-8 9m8-9l8 9"/></svg>
+          <h3>Put the first tape in</h3>
+          <p>Click the puzzle piece beside the address bar and pin Tape Deck. Click its cassette, paste a link and press <b>Download</b>.</p>
+        </li>
+      </ol>
+      <p class="why">Tape Deck is not in the Chrome Web Store yet, which is why this takes a few steps. The installer adds a small helper that does the saving, built on <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>. It stays in your own user account and needs no admin password.</p>
+    </section>
+
+    <section class="stack" aria-labelledby="records">
+      <h2 id="records">What it records</h2>
+      <ul>
+        <li><b>X</b><span>Posts with a video, or with several</span></li>
+        <li><b>TikTok</b><span>Videos, including short links from the phone app</span></li>
+        <li><b>Instagram</b><span>Reels, and every video in a post</span></li>
+        <li class="blank"><b>Not yet</b><span>YouTube and Facebook, which come next. Stories, live broadcasts and photo slideshows.</span></li>
+      </ul>
+    </section>
+
+    <section class="notes" aria-labelledby="know">
+      <h2 id="know">Good to know</h2>
+      <dl>
+        <div><dt>Where do the videos go?</dt><dd>Into <b>Downloads</b>, in a folder called <b>Tape Deck</b>. They are ordinary MP4 files. You can name each one before you save it, and watch it on the TV in Tape Deck.</dd></div>
+        <div><dt>Who sees what I save?</dt><dd>Nobody here. There is no account and no tracking. Your computer fetches the video from the site itself.</dd></div>
+        <div><dt>What about private posts?</dt><dd>If you can watch it in Chrome, switch on <b>Use my Chrome login</b>. Chrome asks you the first time, and your login stays on your computer.</dd></div>
+        <div><dt>It says a download failed</dt><dd>These sites change often. Run the installer line again for the latest version, then reload Tape Deck on Chrome's extensions page.</dd></div>
+        <div><dt>It can't use my Instagram link</dt><dd>Some Instagram links contain <b>/share/</b>. Open the link first, then copy the address it ends up on.</dd></div>
+        <div><dt>How do I remove it?</dt><dd>Click <b>Remove</b> under Tape Deck on Chrome's extensions page and delete <b>Tape Deck for Chrome</b>. The <a href="https://github.com/billmal071/x-video-saver#readme">guide</a> says where the helper is. Your videos stay.</dd></div>
+      </dl>
+      <p class="fair">Only save what you are allowed to, and respect the people who posted it. Tape Deck is not connected to X, TikTok or Instagram.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Made by <a href="https://godofshinobi.dev">Williams Malachy</a>. The code is <a href="https://github.com/billmal071/x-video-saver">on GitHub</a>.</p>
+  </footer>
+  <script src="page.js" defer></script>
+</body>
+</html>
