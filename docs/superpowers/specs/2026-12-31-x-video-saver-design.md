@@ -45,7 +45,7 @@ The app covers more than X now, so it is called Tape Deck and saves to `~/Downlo
 Other people should be able to use this, so the installer no longer needs Homebrew.
 - It puts a pinned, checksummed Python (python-build-standalone) in Tape Deck's own folder, then installs the latest yt-dlp and an ffmpeg into it from PyPI. Nothing else on the computer is touched or relied on.
 - This also fixes Instagram on Macs where Homebrew's Python is newer than macOS supports.
-- Running it again updates yt-dlp. A failed download leaves an earlier install working.
+- Running it again updates yt-dlp. Each run makes a complete new copy in `runtime-<version>.<random>/` and checks it. `run.sh`, the only file Chrome knows, is then replaced by a rename, so a run that fails or is stopped leaves the earlier copy working. Copies over an hour old that nothing is using are deleted.
 - TikTok short links are followed to the full link first, so two links to one video are one post.
 - Still to come: a download page, so nobody has to clone the repository, and the Chrome Web Store. YouTube will also need a JavaScript runtime for yt-dlp.
 
