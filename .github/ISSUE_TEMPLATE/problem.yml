@@ -1,0 +1,35 @@
+name: Something does not work
+description: A video won't save, or Tape Deck won't install
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please run the installer again first and reload Tape Deck. That gets the latest yt-dlp, which fixes most failed downloads.
+        Everyone can read this, so leave out links to private posts.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, and the message Tape Deck or the installer showed.
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link to the video
+      description: If it is about one video that anyone can see.
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your computer
+      options: [Mac, Windows, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: login
+    attributes:
+      label: Was "Use my Chrome login" on?
+      options: ["No", "Yes", "It is about installing"]
+    validations:
+      required: true

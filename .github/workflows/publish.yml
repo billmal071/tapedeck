@@ -1,4 +1,4 @@
-name: Website
+name: Publish
 
 on:
   push:
@@ -8,15 +8,18 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: website
-
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: test
     # GitHub Pages needs a public repository on a free plan.
-    if: github.event.repository.visibility == 'public'
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: publish
     permissions:
       contents: read
       pages: write
@@ -26,12 +29,18 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node site/build.mjs
-      - run: python3 -m unittest tests.test_site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # What people get from the website, on each system.
+  try:
+    needs: publish
+    uses: ./.github/workflows/public-install.yml
