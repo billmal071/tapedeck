@@ -15,6 +15,7 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "This installer is for Mac and Linux, on a 64-bit computer. On Windows, run helper\\install.ps1 in PowerShell." >&2; exit 1 ;;
 esac
 downloads="$HOME/Downloads"
+size="60 MB"
 case "$(uname -s)" in
   Darwin)
     app="$HOME/Library/Application Support/Tape Deck"
@@ -25,6 +26,7 @@ case "$(uname -s)" in
     old_app="$HOME/.local/share/x-video-saver"
     chrome="${XDG_CONFIG_HOME:-$HOME/.config}/google-chrome"
     chromium="${XDG_CONFIG_HOME:-$HOME/.config}/chromium"
+    size="120 MB"
     # As downloads_folder in xvs_host.py: the home folder itself means there is no better answer.
     case "$(xdg-user-dir DOWNLOAD 2>/dev/null || true)" in
       "$HOME" | "$HOME/") ;;
@@ -42,7 +44,9 @@ if [ -e "$videos" ] && [ ! -d "$videos" ]; then
 fi
 # Moving the videos folder would break downloads the old helper still has running.
 commands() {  # everything that is running, with accents in folder names as they are
-  if [ "$(uname -s)" = Darwin ]; then env -u LC_ALL LC_CTYPE=UTF-8 ps -axwwo args=; else LC_ALL=C.UTF-8 ps -axwwo args=; fi
+  if [ "$(uname -s)" = Darwin ]; then env -u LC_ALL LC_CTYPE=UTF-8 ps -axwwo args=
+  elif command -v ps >/dev/null; then LC_ALL=C.UTF-8 ps -axwwo args=
+  else cat /proc/[0-9]*/cmdline 2>/dev/null | LC_ALL=C tr '\0' ' '; fi
 }
 old_tab_open() { case "$(commands)" in *"$old_app/xvs_host.py"*) ;; *) return 1 ;; esac; }
 if old_tab_open; then
@@ -75,7 +79,7 @@ trap discard EXIT
 trap stopped INT HUP TERM
 
 download_python() {
-  echo "Downloading what Tape Deck needs (about 60 MB)."
+  echo "Downloading what Tape Deck needs (about $size)."
   fetch "https://github.com/astral-sh/python-build-standalone/releases/download/${python_version#*+}/cpython-${python_version/+/%2B}-$build-install_only_stripped.tar.gz" \
     "$runtime/python.tar.gz" || stop "$no_download"
   matches "$sum" "$runtime/python.tar.gz" || stop "The download was not the file it should be, so it was not used. Run this again."
@@ -140,9 +144,9 @@ trap - EXIT INT HUP TERM
 rm -f "$app/xvs_host.py"  # where the first version kept it
 
 # An open tab may still use an older copy, and another installer may be making a new one.
-in_use="$(commands)"
+in_use="$(commands)" || true
 for other in "$app"/runtime-*; do
-  if [ "$other" != "$runtime" ] && [ -n "$(find "$other" -maxdepth 0 -mmin +60)" ] && [[ "$in_use" != *"$other/"* ]]; then
+  if [ -n "$in_use" ] && [ "$other" != "$runtime" ] && [ -n "$(find "$other" -maxdepth 0 -mmin +60)" ] && [[ "$in_use" != *"$other/"* ]]; then
     rm -rf "$other" || true
   fi
 done
@@ -166,6 +170,19 @@ else
   fi
 fi
 
-echo "Tape Deck's helper is ready. Next, in Chrome: open chrome://extensions and reload Tape Deck."
-echo "First time? Turn on Developer mode there, click Load unpacked and choose this folder:"
+# These browsers are shut off from the programs on the computer.
+sealed=
+note() { [ ! -d "$HOME/$1" ] || sealed="${sealed:+$sealed and }$2"; }
+note snap/chromium "Chromium from the Snap Store"
+note .var/app/com.google.Chrome "Google Chrome from Flathub"
+note .var/app/org.chromium.Chromium "Chromium from Flathub"
+advice="$sealed cannot start helpers, so Tape Deck does not work there. Google Chrome from google.com/chrome works."
+if [ -n "$sealed" ] && [ -z "$chromium" ] && [ ! -e "$chrome/Local State" ] && ! command -v google-chrome google-chrome-stable >/dev/null; then
+  echo "$advice"
+  echo "Once you have it, open chrome://extensions there, turn on Developer mode, click Load unpacked and choose this folder:"
+else
+  echo "Tape Deck's helper is ready. Next, in Chrome: open chrome://extensions and reload Tape Deck."
+  [ -z "$sealed" ] || echo "Note: $advice"
+  echo "First time? Turn on Developer mode there, click Load unpacked and choose this folder:"
+fi
 (cd "$here/../extension" && pwd)

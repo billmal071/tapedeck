@@ -207,7 +207,7 @@ class InstallTest(unittest.TestCase):
     def test_downloads_its_own_python_once(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
             self.network(tools)
-            self.assertIn('about 70 MB' if sys.platform == 'darwin' else 'about 120 MB', self.install(home, tools=tools).stdout)
+            self.assertIn('about 60 MB' if sys.platform == 'darwin' else 'about 120 MB', self.install(home, tools=tools).stdout)
             self.install(home, tools=tools)
             asked = self.lines(tools, 'asked')
             self.assertEqual(len(asked), 1, asked)

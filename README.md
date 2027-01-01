@@ -5,10 +5,10 @@ Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and s
 ## Install (once)
 For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder. You do not need to be an administrator.
 1. On GitHub press **Code**, then **Download ZIP**, and double-click the file (on Windows, right-click it and choose **Extract All**). Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
-2. Run the Tape Deck installer. It downloads about 70 MB.
+2. Run the Tape Deck installer. It downloads about 70 MB, or about 120 MB on Linux.
    - **Mac:** open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return.
-   - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter.
-   - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first.
+   - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter. A work computer may not allow this.
+   - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first. Browsers from the Snap Store (such as Ubuntu's own Chromium) and Flathub cannot start helpers: use Google Chrome from [google.com/chrome](https://www.google.com/chrome/).
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
 To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If the installer fails or you stop it, the helper you had stays as it was: run the installer again when you can.
