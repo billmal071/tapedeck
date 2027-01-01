@@ -1,5 +1,5 @@
 import { parseLinks } from './links.js';
-import { applyStatus, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from './state.js';
+import { applyStatus, clock, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
@@ -43,7 +43,7 @@ function render() {
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
     find('.thumb').style.setProperty('--p', `${r.state === 'downloading' ? r.percent ?? 0 : 0}%`);
-    find('.length').textContent = info.duration_string ?? '';
+    find('.length').textContent = clock(info.duration_string);
     find('.who').textContent = info.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
     find('.who').href = r.url;
     find('.text').textContent = postText(info.description);

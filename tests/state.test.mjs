@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStatus, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
+import { applyStatus, clock, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
 
 const rows = () => new Map([['1', { id: '1', url: 'u1', state: 'queued' }], ['2', { id: '2', url: 'u2', state: 'queued' }]]);
 
@@ -27,6 +27,11 @@ test('a card says what happened in a few words', () => {
   assert.equal(describe({ state: 'skipped', files: ['/d/a.mp4'] }), 'Already saved as a.mp4');
   assert.equal(describe({ state: 'downloading', part: 1, percent: 40.4 }), 'Downloading 40%');
   assert.equal(describe({ state: 'downloading', part: 2, percent: 10 }), 'Downloading part 2: 10%');
+});
+test('a length in bare seconds reads as a time', () => {
+  assert.equal(clock('21'), '0:21');
+  assert.equal(clock('2:10'), '2:10');
+  assert.equal(clock(undefined), '');
 });
 test('only thumbnails from X are loaded', () => {
   assert.equal(safeThumbnail('https://pbs.twimg.com/a.jpg'), 'https://pbs.twimg.com/a.jpg');

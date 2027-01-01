@@ -31,3 +31,6 @@ export function summary(rows) {
   const failed = all.filter((r) => r.state === 'failed').length;
   return `${saved} of ${all.length} saved${failed ? `, ${failed} failed` : ''}`;
 }
+
+// yt-dlp gives videos under a minute as bare seconds.
+export const clock = (length = '') => (/^\d+$/.test(length) ? `0:${length.padStart(2, '0')}` : length);
