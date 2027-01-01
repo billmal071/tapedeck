@@ -41,3 +41,9 @@ export function whose(url) {
   if (host.endsWith('tiktok.com')) return /^@./.test(first) ? first : 'TikTok video';
   return first === 'reel' ? 'Instagram reel' : 'Instagram post';
 }
+
+const LOGINS = { 'x.com': ['x.com', 'twitter.com'], 'tiktok.com': ['tiktok.com'], 'instagram.com': ['instagram.com'] };
+
+// Which sites' cookies these links need when the login is on.
+export const loginDomains = (items) =>
+  [...new Set(items.flatMap(({ url }) => LOGINS[new URL(url).host.split('.').slice(-2).join('.')]))];

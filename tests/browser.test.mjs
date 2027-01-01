@@ -12,6 +12,7 @@ const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 
 const PAGE = new URL('../extension/app.html', import.meta.url).href;
 const STUB = `window.sent = []; window.host = {};
 window.chrome = { storage: { local: { get: (k, cb) => setTimeout(() => cb({})), set() {} } }, notifications: { create() {} },
+  permissions: { contains: async () => false, request: async () => true, remove: async () => true, onRemoved: { addListener() {} } }, cookies: { getAll: async () => [] },
   runtime: { connectNative: () => ({ onMessage: { addListener: (f) => { host.message = f; } }, onDisconnect: { addListener: (f) => { host.drop = f; } }, postMessage: (m) => sent.push(m) }) } };`;
 const opts = { skip: CHROME ? false : 'needs Google Chrome' };
 
@@ -33,7 +34,9 @@ async function open({ width = 1280, reduced = false } = {}) {
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
   await mouse(1, 1);
   await call('Page.navigate', { url: PAGE });
-  for (let i = 0; i < 100 && !(await run('return document.readyState === "complete" && !!window.host?.message')); i++) await wait(50);
+  const started = () => run('return document.readyState === "complete" && !!window.host?.message');
+  for (let i = 0; i < 100 && !(await started()); i++) await wait(50);
+  assert.ok(await started(), 'the page did not start');
   await run('sessionStorage.clear(); document.getElementById("links").value = "";');
 }
 const saveOne = () => run(`
@@ -48,7 +51,7 @@ const box = (selector) => run(`
 before(async () => {
   if (!CHROME) return;
   profile = mkdtempSync(join(tmpdir(), 'xvs-chrome-'));
-  chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await wait(50);
   await wait(100);

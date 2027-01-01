@@ -1,5 +1,5 @@
 """Runs the real page in headless Chrome with a stand-in for the extension APIs."""
-import os, pathlib, re, shutil, subprocess, tempfile, unittest
+import json, os, pathlib, re, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -7,16 +7,24 @@ CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Googl
                            shutil.which('google-chrome') or '') if os.path.exists(c)), None)
 
 STUB = '''<script>
-window.sent=[];window.notes=[];window.host={};
-window.chrome={storage:{local:{get:(k,cb)=>setTimeout(()=>cb({})),set(){}}},notifications:{create:o=>notes.push(o.message)},
+window.sent=[];window.notes=[];window.host={};window.stored={};window.allowed=false;window.answer=true;window.jar=[];
+// As in Chrome: without the permission there is no chrome.cookies, and a site taken back gives an empty list, not an error.
+window.sites=true;window.removed=[];
+window.chrome={storage:{local:{get:(k,cb)=>setTimeout(()=>cb(stored)),set:o=>Object.assign(stored,o)}},
+permissions:{contains:async()=>allowed&&sites,request:async p=>{window.asked=p;return allowed=sites=answer},remove:async()=>{allowed=false;return true},
+onRemoved:{addListener:f=>removed.push(f)}},
+get cookies(){return allowed?{getAll:async({domain})=>sites?jar.filter(c=>c.domain.endsWith(domain)):[]}:undefined},notifications:{create:o=>notes.push(o.message)},
 runtime:{connectNative:()=>({onMessage:{addListener:f=>host.message=f},onDisconnect:{addListener:f=>host.drop=f},postMessage:m=>sent.push(m)})}};
 </script>'''
 
-STEPS = r'''<script>setTimeout(()=>{const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
+# The page connects to the helper as it starts. Steps that ran before that would have their result overwritten.
+STEPS = r'''<script>const begin=()=>host.message?setTimeout(steps,100):setTimeout(begin,20);begin();
+function steps(){const r=[],ok=(n,c)=>r.push((c?'ok ':'FAIL ')+n),$=id=>document.getElementById(id);
 const type=v=>{$('links').value=v;$('links').dispatchEvent(new Event('input'))};
 const st=(id,o)=>host.message({type:'status',id,...o});
-try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
-document.title='RESULT|'+r.join('|')},300);</script>'''
+const wait=(ms=30)=>new Promise(f=>setTimeout(f,ms));
+(async()=>{try{SCRIPT}catch(e){r.push('FAIL threw '+e.message)}
+document.title='RESULT|'+r.join('|')})()}</script>'''
 
 
 @unittest.skipUnless(CHROME, 'needs Google Chrome')
@@ -30,9 +38,11 @@ class PageTest(unittest.TestCase):
             page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
             with open(os.path.join(d, 'test.html'), 'w', encoding='utf-8') as f:
                 f.write(page)
+            # On a Mac, Chrome runs from a copy of itself that another one starting or stopping can take away.
             dom = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-                                  '--virtual-time-budget=3000', f'--window-size={width},900', '--dump-dom',
-                                  pathlib.Path(d, 'test.html').as_uri()], capture_output=True, encoding='utf-8', timeout=60).stdout
+                                  '--disable-features=MacAppCodeSignClone', '--virtual-time-budget=10000',
+                                  f'--window-size={width},900', '--dump-dom', pathlib.Path(d, 'test.html').as_uri()],
+                                 capture_output=True, encoding='utf-8', timeout=60).stdout
         found = re.search(r'<title>RESULT\|([^<]*)', dom)
         self.assertTrue(found, 'page did not finish')
         results = found[1].split('|')
@@ -41,7 +51,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:11}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -62,7 +72,7 @@ class PageTest(unittest.TestCase):
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:11}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -80,7 +90,7 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:11});
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12});
             const t=$('notice').textContent; ok(t, t==='yt-dlp or ffmpeg is missing. Run the Tape Deck installer again, then reload this page.');''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
@@ -188,6 +198,73 @@ class PageTest(unittest.TestCase):
             $('go').click(); ok('after sending '+notice(), notice().includes('photos'));
             type('https://youtu.be/q'); ok('other site '+notice(), notice().includes('X, TikTok or Instagram') && !notice().includes('share'));''')
 
+    def test_the_login_is_asked_for_once_and_sent_only_for_the_sites_in_use(self):
+        self.run_page('''jar=[{domain:'.x.com',name:'a',value:'1'},{domain:'.tiktok.com',name:'b',value:'2'},{domain:'.twitter.com',name:'c',value:'3'}];
+            $('cookies').click(); await wait(); ok('on', $('cookies').checked && stored.useCookies===true);
+            ok('asks for the login of these sites only', asked.permissions.join()==='cookies' && asked.origins.join()==='*://*.x.com/*,*://*.twitter.com/*,*://*.tiktok.com/*,*://*.instagram.com/*');
+            type('https://x.com/a/status/1'); $('go').click(); await wait();
+            const m=sent.filter(x=>x.type==='download').at(-1); ok(JSON.stringify(m.cookies), m.cookies.map(c=>c.name).join()==='a,c');
+            $('cookies').click(); await wait(); ok('given back', !allowed && stored.useCookies===false);
+            type('https://x.com/a/status/2'); $('go').click(); await wait(); ok('not sent when off', !('cookies' in sent.at(-1)) || sent.at(-1).cookies===undefined);''')
+
+    def test_saying_no_to_the_login_leaves_it_off(self):
+        self.run_page('''answer=false; $('cookies').click(); await wait();
+            ok('off', !$('cookies').checked && !stored.useCookies); ok($('notice').textContent, $('notice').textContent.includes('stays off'));''')
+
+    def test_a_login_chrome_no_longer_allows_is_shown_as_off(self):
+        self.run_page('''await wait(); ok('off', !$('cookies').checked);''', before='stored.useCookies=true;')
+        self.run_page('''await wait(); ok('on', $('cookies').checked); allowed=false;
+            type('https://x.com/a/status/1'); $('go').click(); await wait();
+            ok('still sent', sent.at(-1).type==='download' && !sent.at(-1).cookies); ok('now off', !$('cookies').checked && $('notice').textContent.includes('switched off'));''', before='stored.useCookies=true;allowed=true;')
+
+    def test_a_login_taken_back_in_chromes_settings_is_switched_off_and_said_so(self):
+        self.run_page('''await wait(); ok('on', $('cookies').checked); sites=false;
+            type('https://x.com/a/status/1'); $('go').click(); await wait();
+            ok('still sent', sent.at(-1).type==='download' && !sent.at(-1).cookies); ok('now off', !$('cookies').checked && !stored.useCookies && $('notice').textContent.includes('switched off'));
+            ok('the rest is given back', !allowed);''', before='stored.useCookies=true;allowed=true;')
+        self.run_page('''await wait(); ok('off', !$('cookies').checked && !stored.useCookies); ok('given back', !allowed);
+            const t=()=>$('notice').textContent; host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12});
+            ok('still said once the helper answers: '+t(), t().includes('switched off') && t().includes('installer'));
+            type('https://x.com/a/status/1'); ok('and while typing: '+t(), t().includes('switched off'));
+            host.drop(); ok('and when the helper stops: '+t(), t().includes('switched off'));
+            $('go').click(); await wait(); ok('until the next download: '+t(), !t().includes('switched off'));''', before='stored.useCookies=true;allowed=true;sites=false;')
+
+    def test_skipped_links_are_still_mentioned_when_the_helper_starts_again(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); host.drop();
+            type('https://x.com/a/status/1 https://example.com/b'); $('go').click(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
+            ok($('notice').textContent, $('notice').textContent.startsWith('1 link skipped'));''')
+
+    def test_typing_does_not_repeat_a_notice_to_screen_readers(self):
+        self.run_page('''let said=0; new MutationObserver(()=>said++).observe($('notice'),{childList:true,characterData:true,subtree:true});
+            host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12}); await wait(); ok('said once: '+said, said===1);
+            for (const v of ['h','ht','htt','']) { type(v); await wait(5); } said=0;
+            const link='https://x.com/a/status/1'; for (let i=20;i<=link.length;i++) { type(link.slice(0,i)); await wait(5); }
+            type(link+' '); await wait(5); type(link+'  '); await wait(5); ok('quiet while the words stay the same: '+said, said<=2);''')
+
+    def test_a_note_about_links_goes_when_links_are_handed_back(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'downloading',percent:5});
+            type('hello'); ok('said', $('notice').textContent.startsWith('No video links')); host.drop(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
+            ok('links are back: '+$('links').value, $('links').value.includes('status/1')); ok('gone: '+$('notice').textContent, !$('notice').textContent.includes('No video links'));''')
+
+    def test_switching_the_login_off_in_another_tab_shows_here(self):
+        self.run_page('''await wait(); allowed=false; removed.forEach(f=>f()); await wait();
+            ok('off', !$('cookies').checked && $('notice').textContent.includes('switched off'));''', before='stored.useCookies=true;allowed=true;')
+        self.run_page('''await wait(); $('cookies').click(); removed.forEach(f=>f()); await wait();
+            ok('nothing to say about your own click', $('notice').textContent==='');''', before='stored.useCookies=true;allowed=true;')
+        self.run_page('''await wait(); removed.forEach(f=>f()); await wait();
+            ok('on again by the time Chrome tells us', $('cookies').checked && allowed && $('notice').textContent==='');''', before='stored.useCookies=true;allowed=true;')
+
+    def test_what_is_said_about_the_login_stays_true(self):
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12}); const t=()=>$('notice').textContent;
+            answer=false; $('cookies').click(); await wait(); ok('no: '+t(), t().includes('stays off') && t().includes('installer'));
+            answer=true; $('cookies').click(); await wait(); ok('yes: '+t(), $('cookies').checked && !t().includes('stays off') && t().includes('installer'));''')
+
+    def test_the_manifest_allows_what_the_page_asks_for(self):
+        with open(os.path.join(ROOT, 'extension', 'manifest.json'), encoding='utf-8') as f:
+            manifest = json.load(f)
+        self.run_page('''$('cookies').click(); await wait(); ok('same', JSON.stringify([asked.permissions,asked.origins])===JSON.stringify(%s));'''
+                      % json.dumps([manifest['optional_permissions'], manifest['optional_host_permissions']]))
+
     def test_cards_that_look_the_same_sound_different(self):
         self.run_page('''type('https://www.instagram.com/reel/A https://www.instagram.com/reel/B https://x.com/ab/status/1'); $('go').click();
             const heard=()=>[...document.querySelectorAll('.thumb')].map(b=>b.getAttribute('aria-label')).join();
@@ -211,7 +288,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:11}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')

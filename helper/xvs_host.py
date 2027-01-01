@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native Messaging host for Tape Deck: runs yt-dlp for the extension."""
-import base64, contextlib, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
+import base64, contextlib, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, tempfile, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -10,14 +10,14 @@ if WINDOWS:
 else:
     import fcntl
 
-# Per site: prefix of our post ids, accepted links (group 1 is the post), allowed yt-dlp extractors, file name.
+# Per site: prefix of our post ids, accepted links (group 1 is the post), allowed yt-dlp extractors, file name, login domains.
 SITES = [
     ('', re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/(\d+)'),
-     'twitter,twitter:(?!shortener).*', '%(uploader_id)s - %(display_id)s'),
+     'twitter,twitter:(?!shortener).*', '%(uploader_id)s - %(display_id)s', ('x.com', 'twitter.com')),
     ('tiktok:', re.compile(r'https://(?:www\.tiktok\.com/(?:@[\w.-]*/video|t)|v[mt]\.tiktok\.com)/(\w+)', re.A),
-     'TikTok,vm.tiktok', '%(uploader,channel|TikTok)s - %(id)s'),
+     'TikTok,vm.tiktok', '%(uploader,channel|TikTok)s - %(id)s', ('tiktok.com',)),
     ('instagram:', re.compile(r'https://www\.instagram\.com/(?:p|tv|reel)/([\w-]+)', re.A),
-     'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s'),
+     'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s', ('instagram.com',)),
 ]
 NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has several videos
 
@@ -25,18 +25,21 @@ TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporar
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
 FOLLOW_SECONDS = 10
+LOGIN_SECONDS = 60  # yt-dlp reads its login file when it starts, so an older one is not needed even if in use
 # Ours, not shared /tmp. run.sh says where, since an older copy of this may be running too.
 LOCKS = os.path.join(os.environ.get('TAPE_DECK') or os.path.dirname(os.path.abspath(__file__)), '.locks')
+LOGINS = os.path.join(os.path.dirname(LOCKS), '.logins')  # each file is here only while yt-dlp uses it
 CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
 DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³])\s*(\.|$)', re.I)  # Windows keeps these names for itself
-VERSION = 11  # must match HELPER_VERSION in extension/state.js
+VERSION = 12  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
 running = set()
+logins = set()
 closing = False
 playing = None  # the latest request to send a video
 
@@ -119,11 +122,11 @@ def downloads_folder():
 
 
 def find_site(url):
-    """(our id for the post, allowed extractors, file name), or None for a link we do not accept."""
-    for prefix, pattern, extractors, name in SITES:
+    """(our id for the post, allowed extractors, file name, login domains), or None for a link we do not accept."""
+    for prefix, pattern, extractors, name, domains in SITES:
         match = pattern.fullmatch(url) if isinstance(url, str) else None
         if match:
-            return prefix + match[1], extractors, name + NUMBER_AND_TYPE
+            return prefix + match[1], extractors, name + NUMBER_AND_TYPE, domains
     return None
 
 
@@ -162,8 +165,8 @@ def full_link(url):
     return url
 
 
-def build_args(url, out_dir, use_cookies):
-    _, extractors, template = find_site(url)
+def build_args(url, out_dir, login=None):
+    _, extractors, template, _ = find_site(url)
     args = ['--ignore-config', '--no-quiet', '--newline', '--no-simulate',
             '--progress-template', 'download:XVS %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
             '--print', 'before_dl:XVSINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
@@ -171,9 +174,81 @@ def build_args(url, out_dir, use_cookies):
             '--use-extractors', extractors,
             '--match-filters', '!is_live',  # a live broadcast would record without end
             '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', template]
-    if use_cookies:
-        args += ['--cookies-from-browser', 'chrome']
+    if login:
+        args += ['--cookies', login]
     return args + ['--', url]
+
+
+class LoginProblem(Exception):
+    """The login could not be written down for yt-dlp."""
+
+
+def write_login(url, cookies):
+    """Put the cookies for this link's site in a file for yt-dlp. Returns its path, or None if there are none."""
+    domains = find_site(url)[3]
+
+    def line(c):
+        if not isinstance(c, dict):
+            return None
+        domain, path, name, value = (c.get(k) for k in ('domain', 'path', 'name', 'value'))
+        expires = c.get('expirationDate') or 0
+        # Anything outside Latin-1 would make yt-dlp's whole request fail.
+        if not all(isinstance(x, str) and not re.search(r'[\x00-\x1f\x7f]|[^\x00-\xff]', x) for x in (domain, path, name, value)):
+            return None
+        if not name or not isinstance(expires, (int, float)) or not 0 <= expires < 1e12 or not any(f'.{domain}'.endswith(f'.{d}') for d in domains):
+            return None
+        flag = lambda on: 'TRUE' if on else 'FALSE'
+        return '\t'.join((domain, flag(domain.startswith('.')), path, flag(c.get('secure')), str(int(expires)), name, value))
+
+    lines = [x for x in map(line, cookies if isinstance(cookies, list) else []) if x]
+    if not lines:
+        return None
+    try:
+        os.makedirs(LOGINS, mode=0o700, exist_ok=True)
+        fd, login = tempfile.mkstemp(dir=LOGINS)  # only this user can read it
+    except OSError as e:
+        raise LoginProblem from e
+    with proc_lock:
+        logins.add(login)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write('# Netscape HTTP Cookie File\n' + '\n'.join(lines) + '\n')
+    except OSError as e:
+        delete_login(login)
+        raise LoginProblem from e
+    return login
+
+
+def delete_login(login):
+    for _ in range(20):
+        try:
+            os.remove(login)
+        except PermissionError:
+            time.sleep(0.05)  # Windows keeps a file while yt-dlp has it open
+            continue
+        except OSError:
+            pass
+        break
+    logins.discard(login)
+
+
+def clear_old_logins():
+    """Delete what a crash left. One that may be just starting to be used gets another look later."""
+    later = False
+    try:
+        for entry in os.scandir(LOGINS):
+            if entry.path in logins:
+                continue
+            if time.time() - entry.stat(follow_symlinks=False).st_mtime > LOGIN_SECONDS:
+                os.remove(entry.path)
+            else:
+                later = True
+    except OSError:
+        pass
+    if later:
+        again = threading.Timer(LOGIN_SECONDS, clear_old_logins)
+        again.daemon = True
+        again.start()
 
 
 def trim(info):
@@ -194,14 +269,12 @@ def classify(output, use_cookies=False):
         return 'TikTok would not show this post. It may be private or removed, or TikTok may be blocked on your connection.'
     if 'no module named expat' in low:
         return 'yt-dlp on this computer cannot read this post. Run the Tape Deck installer again to fix it.'
-    # Reading cookies started but never reported how many it got.
-    unread = 'Extracting cookies from' in output and not re.search(r'Extracted \d+ cookies', output)
     needs_login = re.search(r'authentication|\blog ?in\b|logged.in|nsfw|age-restricted|protected|--cookies', low)
-    undecrypted = re.search(r'[1-9]\d* could not be decrypted', output)
-    if re.search(r'cookies? database|decrypt|keyring|keychain', low) or (needs_login and undecrypted) or unread:
-        return 'Could not read Chrome cookies. Allow access when macOS asks, or switch off "Use my Chrome login".'
-    if needs_login and use_cookies:
-        return 'The site would not show this post, even with your Chrome login. Check that it opens in Chrome, or try again later.'
+    refused = 'http error 403' in low
+    if (needs_login or refused) and use_cookies:
+        return 'The site would not show this post, even with your Chrome login. Check that you are logged in and it opens in Chrome, or try again later.'
+    if refused:
+        return 'The site refused to show this post. Try again later.'
     if needs_login:
         return 'This post needs a login. Switch on "Use my Chrome login" and try again.'
     return error[:200] or 'Download failed'
@@ -228,12 +301,12 @@ def send(obj):
         pass  # the extension has gone away
 
 
-def attempt(url, out_dir, use_cookies, status):
+def attempt(url, out_dir, login, status):
     """One yt-dlp run: (exit code, files, already-there paths, log), or None when shutting down."""
     with proc_lock:
         if closing:
             return None
-        proc = subprocess.Popen((find_ytdlp() or ['yt-dlp']) + build_args(url, out_dir, use_cookies), stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen((find_ytdlp() or ['yt-dlp']) + build_args(url, out_dir, login), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
                                 **({'creationflags': subprocess.CREATE_NO_WINDOW} if WINDOWS else {'start_new_session': True}))
         running.add(proc)
@@ -269,8 +342,8 @@ def attempt(url, out_dir, use_cookies, status):
     return code, files, already, log
 
 
-def download(item, out_dir, use_cookies):
-    info = {}
+def download(item, out_dir, cookies=None):
+    info, login = {}, None
 
     def status(state, **extra):
         if not info:  # the first video's details stand for the post
@@ -296,21 +369,29 @@ def download(item, out_dir, use_cookies):
         # Some of the post is missing. Give the rest the names yt-dlp expects, so it fetches only what is not here.
         moved = [(own, path) for path, own in known['kept'] if try_move(path, own)]
         try:
-            result = attempt(url, out_dir, use_cookies, status)
+            login = write_login(url, cookies)
+            result = attempt(url, out_dir, login, status)
             if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
                 status('downloading', retrying=True, percent=0)
                 time.sleep(RETRY_SECONDS)
                 saved_before = set(result[1])
-                result = attempt(url, out_dir, use_cookies, status)
+                if login:  # another tab's helper may have cleared it by now
+                    delete_login(login)
+                    login = write_login(url, cookies)
+                result = attempt(url, out_dir, login, status)
                 if result:
                     result = (result[0], result[1], result[2] - saved_before, result[3])
-            files = report(*result, use_cookies, status, name) if result else None
-            if files:
+            if result:
                 live = any(LIVE in x for x in result[3])  # that part may be savable later
-                remember(out_dir, post, files, result[1], name, info, whole=not live)
+                report(*result, cookies is not None, status, name,
+                       lambda files: remember(out_dir, post, files, result[1], name, info, whole=not live))
         finally:
+            if login:
+                delete_login(login)
             for own, path in moved:
                 try_move(own, path)  # still there only if the download failed
+    except LoginProblem:
+        status('failed', error='Could not pass your login to yt-dlp. Free some disk space, or switch off "Use my Chrome login".')
     except OSError:
         status('failed', error='yt-dlp not found. Run the Tape Deck installer again.')
     except Exception as e:  # a row must never be left spinning
@@ -320,15 +401,15 @@ def download(item, out_dir, use_cookies):
             turn.close()
 
 
-def report(code, files, already, log, use_cookies, status, name=''):
+def report(code, files, already, log, use_cookies, status, name='', record=lambda files: None):
     # A quoted video can be saved while the post's own link card, which we do not follow, errors.
     # Any other error means a video is missing, even if a card error came after it.
     real = [x for x in log if x.startswith('ERROR:') and classify(x) != 'No video in this post']
     if files and (code == 0 or (not real and classify('\n'.join(log)) == 'No video in this post')):
         state = 'skipped' if already.issuperset(files) else 'saved'
         files = rename(files, name)
+        record(files)  # first, because the tab may be closed as soon as it says saved
         status(state, files=files)
-        return files
     else:
         # Drop the card errors so the message describes what actually went wrong.
         relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log
@@ -350,6 +431,8 @@ def shutdown(*_):
                 stop(proc)
             except OSError:
                 pass
+        for login in list(logins):
+            delete_login(login)
     os._exit(0)
 
 
@@ -541,13 +624,14 @@ def handle(msg, pool, out_dir):
     elif msg.get('type') == 'download':
         for item in [i for i in msg.get('items') or [] if isinstance(i, dict)]:
             send({'type': 'status', 'id': item.get('id'), 'state': 'queued'})
-            pool.submit(download, item, out_dir, bool(msg.get('useCookies')))
+            pool.submit(download, item, out_dir, msg.get('cookies'))
 
 
 def main():
     signal.signal(signal.SIGTERM, shutdown)
     end_downloads_with_us()
     clear_old_locks()
+    clear_old_logins()
     out_dir = os.environ.get('XVS_DIR') or os.path.join(downloads_folder(), 'Tape Deck')
     pool = ThreadPoolExecutor(2)
     while True:

@@ -1,8 +1,14 @@
-import { notAVideo, otherLinks, parseLinks, whose } from './links.js';
+import { loginDomains, notAVideo, otherLinks, parseLinks, whose } from './links.js';
 import { HELPER_VERSION, MISSING_TOOLS, OUTDATED, applyStatus, batchNews, clock, describe, disconnectNotice, fileName, isBusy, onScreen, osd, postText, safeThumbnail, summary, tabTitle, toQueue } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
+// Chrome grants this when the login is switched on, and it is given back when switched off.
+const LOGIN = {
+  permissions: ['cookies'],
+  // Chrome goes by http for the few cookies not marked Secure. They are only ever used over https.
+  origins: ['*://*.x.com/*', '*://*.twitter.com/*', '*://*.tiktok.com/*', '*://*.instagram.com/*'],
+};
 // Kept for this tab, so a reload does not lose links that are typed or still downloading.
 function keepDraft() {
   const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading').map((r) => r.url);
@@ -13,7 +19,12 @@ const cards = new Map();
 const batch = new Map(); // id -> row, for everything asked for since the queue was last empty
 let rows = new Map();
 let port = null;
-let setupProblem = '';
+const notices = { setup: '', login: '', links: '' }; // what the page has to say, each until it is settled
+function note(changes) {
+  Object.assign(notices, changes);
+  const text = Object.values(notices).filter(Boolean).join(' ');
+  if ($('notice').textContent !== text) $('notice').textContent = text; // a screen reader reads it out each time it is set
+}
 let picked = null;
 let names = JSON.parse(sessionStorage.getItem('names') ?? '{}'); // post id -> chosen file name
 let playing = null; // { id, files, from, index, token, url }, plus pieces and percent while loading
@@ -78,7 +89,7 @@ function load(index) {
 }
 
 function watch(id) {
-  if (setupProblem === OUTDATED) { // it would not understand the request
+  if (notices.setup === OUTDATED) { // it would not understand the request
     $('notice').textContent = OUTDATED;
     return;
   }
@@ -232,6 +243,24 @@ function updateButton() {
   $('go').textContent = n > 1 ? `${verb} ${n} videos` : n ? `${verb} video` : isBusy(rows) ? 'Recording' : 'Download';
 }
 
+function showLogin(on) {
+  $('cookies').checked = on;
+  chrome.storage.local.set({ useCookies: on });
+}
+
+// Chrome can stop sharing the login without us: in its settings, or from another tab.
+function loginTaken() {
+  showLogin(false);
+  chrome.permissions.remove(LOGIN).catch(() => {}); // what is left of it
+  note({ login: 'Chrome no longer shares your login, so it is switched off.' });
+}
+
+async function readLogin(items) {
+  // Asked every time, because for a site taken back Chrome gives no cookies and no error.
+  if (!await chrome.permissions.contains(LOGIN)) throw new Error('not allowed');
+  return (await Promise.all(loginDomains(items).map((domain) => chrome.cookies.getAll({ domain })))).flat();
+}
+
 function start(items) {
   if (!playing || playing.over) backToQueue(); // a new download does not interrupt what is on
   for (const { id, url } of items) {
@@ -241,7 +270,9 @@ function start(items) {
   }
   render();
   if (!port) connect();
-  port?.postMessage({ type: 'download', items, useCookies: $('cookies').checked });
+  if (!$('cookies').checked) return port?.postMessage({ type: 'download', items });
+  readLogin(items).catch(() => { if ($('cookies').checked) loginTaken(); })
+    .then((cookies) => port?.postMessage({ type: 'download', items, cookies }));
 }
 
 const WRONG_KIND = "Profiles, stories and photos can't be saved. For an Instagram share link, open it and copy the address it leads to.";
@@ -251,6 +282,11 @@ function skippedNote(text) {
   return `${n} link${n > 1 ? 's' : ''} skipped. ${notAVideo(text) ? WRONG_KIND : 'Only posts from X, TikTok and Instagram work.'}`;
 }
 
+function linksNote() {
+  const text = $('links').value.trim();
+  if (!text || parseLinks(text).length) return skippedNote(text);
+  return notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.';
+}
 
 function backToQueue() {
   stopPlaying();
@@ -260,9 +296,8 @@ function backToQueue() {
 function submit() {
   const items = toQueue(parseLinks($('links').value), rows);
   if (!items.length) return;
-  const skipped = skippedNote($('links').value);
+  note({ login: '', links: skippedNote($('links').value) });
   $('links').value = '';
-  $('notice').textContent = [setupProblem, skipped].filter(Boolean).join(' ');
   $('links').focus({ preventScroll: true }); // the button or name box just used is going away
   start(items.map((i) => ({ ...i, name: names[i.id]?.trim() || undefined })));
   updateButton();
@@ -274,8 +309,7 @@ function connect() {
   port.onMessage.addListener((msg) => {
     if (msg.type === 'ready') {
       ready = true;
-      setupProblem = msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : MISSING_TOOLS;
-      $('notice').textContent = setupProblem;
+      note({ setup: msg.version !== HELPER_VERSION ? OUTDATED : msg.ytdlp && msg.ffmpeg ? '' : MISSING_TOOLS });
       return;
     }
     if (msg.type === 'chunk') return receive(msg);
@@ -298,8 +332,8 @@ function connect() {
     void chrome.runtime.lastError;
     port = null;
     if (playing?.pieces) stopPlaying();
-    if (!ready) setupProblem = SETUP;
-    $('notice').textContent = disconnectNotice(ready);
+    if (!ready) notices.setup = SETUP;
+    $('notice').textContent = [disconnectNotice(ready), notices.login].filter(Boolean).join(' ');
     const unfinished = [...rows.values()].filter((r) => r.state === 'queued' || r.state === 'downloading');
     for (const r of unfinished) {
       rows = applyStatus(rows, { id: r.id, state: 'failed', error: 'The helper stopped' });
@@ -310,16 +344,14 @@ function connect() {
     const queued = new Set(parseLinks(typed).map((l) => l.id));
     const back = unfinished.filter((r) => !queued.has(r.id)).map((r) => r.url);
     if (back.length) $('links').value = [typed, ...back].filter(Boolean).join('\n');
+    notices.links = linksNote();
     render();
   });
   port.postMessage({ type: 'ping' });
 }
 
 $('links').addEventListener('input', () => {
-  const text = $('links').value.trim();
-  $('notice').textContent = text && !parseLinks(text).length
-    ? notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.'
-    : [setupProblem, skippedNote(text)].filter(Boolean).join(' ');
+  note({ links: linksNote() });
   keepDraft();
   updateButton();
 });
@@ -351,9 +383,21 @@ $('tv-video').addEventListener('ended', () => {
   if (isBusy(rows)) { backToQueue(); render(); }
 });
 $('tv-video').addEventListener('play', () => { if (playing) playing.over = false; });
-$('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
+$('cookies').addEventListener('change', async () => {
+  if (!$('cookies').checked) {
+    chrome.permissions.remove(LOGIN).catch(() => {});
+    note({ login: '' });
+    return showLogin(false);
+  }
+  const allowed = await chrome.permissions.request(LOGIN).catch(() => false);
+  showLogin(allowed);
+  note({ login: allowed ? '' : 'Chrome did not get permission to share your login, so it stays off.' });
+});
+chrome.permissions.onRemoved.addListener(async () => {
+  if ($('cookies').checked && !await chrome.permissions.contains(LOGIN) && $('cookies').checked) loginTaken();
+});
 chrome.storage.local.get(['useCookies', 'calm'], (s) => {
-  $('cookies').checked = s.useCookies === true;
+  if (s.useCookies) chrome.permissions.contains(LOGIN).then((allowed) => (allowed ? showLogin(true) : loginTaken()));
   calm = s.calm ?? calm;
   showEffects();
 });

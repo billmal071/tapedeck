@@ -1,4 +1,4 @@
-import base64, contextlib, http.client, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+import base64, contextlib, http.client, http.cookiejar, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 WINDOWS = os.name == 'nt'
@@ -8,8 +8,8 @@ if WINDOWS:
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import (build_args, classify, clear_old_locks, download, downloads_folder, full_link, open_folder, plain_name, post_id,  # noqa: E402
-                      read_message, redirect_of, remember, rename, safe_name, valid_url, write_message)
+from xvs_host import (build_args, classify, clear_old_locks, clear_old_logins, delete_login, download, downloads_folder, full_link, open_folder, plain_name, post_id, recall,  # noqa: E402
+                      read_message, redirect_of, remember, rename, safe_name, valid_url, write_login, write_message)
 
 on_windows = unittest.skipUnless(WINDOWS, 'about Windows only')
 INSTALL_AGAIN = 'Run the Tape Deck installer again'
@@ -157,6 +157,17 @@ finished(out + '/a - 1.mp4')
 '''
 
 class UnitTest(unittest.TestCase):
+    def test_a_video_is_on_record_before_it_is_called_saved(self):
+        # Once it is, the tab may be closed or the next download may start, and either one relies on the record.
+        with tempfile.TemporaryDirectory() as t:
+            path, sent = os.path.join(t, 'a.mp4'), []
+            open(path, 'w').close()
+            def send(message):
+                sent.append((message['state'], recall(t, '1')['whole']))
+            with mock.patch.multiple('xvs_host', LOCKS=os.path.join(t, '.locks'), send=send, attempt=lambda *_: (0, [path], set(), [])):
+                download({'id': '1', 'url': 'https://x.com/a/status/1'}, t)
+            self.assertEqual(sent, [('saved', True)])
+
     def test_rejects_non_posts(self):
         for u in ['https://evil.com/a/status/1', 'file:///etc/passwd', '--exec=rm', 'https://x.com/a',
                   'https://x.com/a/status/1\n--exec=rm', None]:
@@ -263,7 +274,7 @@ class UnitTest(unittest.TestCase):
 
     def test_each_site_stays_on_its_own_extractors(self):
         def after(flag, url):
-            a = build_args(url, '/tmp/o', False)
+            a = build_args(url, '/tmp/o')
             return a[a.index(flag) + 1]
         self.assertEqual(after('--use-extractors', 'https://vm.tiktok.com/ZMabc'), 'TikTok,vm.tiktok')  # not tiktok:user: a whole account
         self.assertEqual(after('--use-extractors', 'https://www.instagram.com/p/A'), 'Instagram')
@@ -284,37 +295,151 @@ class UnitTest(unittest.TestCase):
         self.assertIn(INSTALL_AGAIN, classify('ERROR: No module named expat; use SimpleXMLTreeBuilder instead'))
 
     def test_args(self):
-        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        a = build_args('https://x.com/a/status/1', '/tmp/o')
         self.assertEqual(a[-2:], ['--', 'https://x.com/a/status/1'])
         self.assertIn('%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s', a)
-        self.assertNotIn('--cookies-from-browser', a)
-        self.assertIn('--cookies-from-browser', build_args('https://x.com/a/status/1', '/tmp/o', True))
+        self.assertFalse([x for x in a if 'cookies' in x])
+        a = build_args('https://x.com/a/status/1', '/tmp/o', '/app/login')
+        self.assertEqual(a[a.index('--cookies') + 1], '/app/login')
+        self.assertEqual(a[-2:], ['--', 'https://x.com/a/status/1'])
+
+    COOKIES = [{'domain': '.x.com', 'name': 'auth', 'value': 'secret-x', 'path': '/', 'secure': True, 'expirationDate': 4102444800.5},
+               {'domain': 'x.com', 'name': 'here', 'value': 'only', 'path': '/a', 'secure': False},
+               {'domain': '.www.tiktok.com', 'name': 'sid', 'value': 'secret-t', 'path': '/', 'secure': True}]
+
+    def login(self, url, cookies):
+        """What yt-dlp would read from the login file for this link: {(domain, name): cookie}."""
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            path = write_login(url, cookies)
+            if not path:
+                return None
+            if not WINDOWS:  # there, the folder's own permissions keep other people out
+                self.assertEqual((os.stat(path).st_mode & 0o777, os.stat(os.path.dirname(path)).st_mode & 0o777), (0o600, 0o700))
+            jar = http.cookiejar.MozillaCookieJar()
+            jar.load(path, ignore_discard=True, ignore_expires=True)
+            return {(c.domain, c.name): c for c in jar}
+
+    def test_only_the_login_of_the_site_being_saved_is_used(self):
+        got = self.login('https://x.com/a/status/1', self.COOKIES)
+        self.assertEqual(sorted(got), [('.x.com', 'auth'), ('x.com', 'here')])
+        auth = got['.x.com', 'auth']
+        self.assertEqual((auth.value, auth.path, auth.secure, auth.expires), ('secret-x', '/', True, 4102444800))
+        self.assertEqual(sorted(self.login('https://vm.tiktok.com/ZMa', self.COOKIES)), [('.www.tiktok.com', 'sid')])
+        self.assertIsNone(self.login('https://www.instagram.com/p/A', self.COOKIES))
+
+    def test_odd_login_details_are_left_out(self):
+        bad = [{'domain': '.evilx.com'}, {'domain': '.x.com.evil.io'}, {'value': 'a\tb'}, {'value': 'a\n.x.com\tTRUE\t/\tTRUE\t0\tb\tc'}, {'name': ''},
+               {'name': 7}, {'path': None}, {'expirationDate': 'soon'}, {'domain': 7},
+               {'value': '\U0001f36a'}, {'value': '\ud800'}, {'expirationDate': float('inf')}, {'expirationDate': float('nan')}]
+        cookies = [{'domain': '.x.com', 'name': f'n{i}', 'value': 'v', 'path': '/', 'secure': True, **b} for i, b in enumerate(bad)]
+        self.assertEqual(list(self.login('https://x.com/a/status/1', cookies + ['x', None, self.COOKIES[0]])), [('.x.com', 'auth')])
+        for cookies in (None, 'x', {}, []):
+            self.assertIsNone(self.login('https://x.com/a/status/1', cookies))
+
+    def test_the_login_is_deleted_after_each_video(self):
+        for outcome in ('saved', 'failed', 'broken'):
+            seen = []
+            def attempt(url, out_dir, login, *_):
+                with open(login) as f:
+                    seen.append((login, 'secret-x' in f.read()))
+                if outcome == 'broken':
+                    raise ValueError
+                return (0, [os.path.join(out_dir, 'a.mp4')], set(), []) if outcome == 'saved' else (1, [], set(), ['ERROR: HTTP Error 403: Forbidden'])
+            with self.subTest(outcome), tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt', side_effect=attempt), \
+                    mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+                download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
+                self.assertEqual([had for _, had in seen], [True])
+                self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
+                if outcome == 'failed':
+                    self.assertIn('even with your Chrome login', send.call_args[0][0]['error'])
+
+    def test_a_login_left_by_a_crash_is_deleted(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', d):
+            for name, age in (('old', 120), ('new', 0)):
+                path = os.path.join(d, name); open(path, 'w').close()
+                os.utime(path, (time.time() - age,) * 2)
+            clear_old_logins()
+            self.assertEqual(os.listdir(d), ['new'])  # yt-dlp may be about to read it
+
+    def test_a_login_left_just_before_the_start_is_deleted_soon_after(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.LOGINS', d), mock.patch('xvs_host.LOGIN_SECONDS', 0.3):
+            ours = os.path.join(d, 'ours')
+            for path in (os.path.join(d, 'left'), ours):
+                open(path, 'w').close()
+            with mock.patch('xvs_host.logins', {ours}):  # the retry may still need it
+                clear_old_logins()
+                self.assertEqual(len(os.listdir(d)), 2)
+                for _ in range(60):
+                    if len(os.listdir(d)) == 1:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(os.listdir(d), ['ours'])
+            clear_old_logins()  # leaves nothing waiting for the next test
+
+    def test_starting_the_helper_deletes_a_login_left_by_a_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            left = os.path.join(d, '.logins', 'left')
+            os.mkdir(os.path.dirname(left)); open(left, 'w').close(); os.utime(left, (time.time() - 120,) * 2)
+            subprocess.run([sys.executable, HOST], stdin=subprocess.DEVNULL, env={**os.environ, 'TAPE_DECK': d}, timeout=30)
+            self.assertEqual(os.listdir(os.path.dirname(left)), [])
+
+    def test_the_second_try_has_the_login_too(self):
+        seen = []
+        def attempt(url, out_dir, login, *_):
+            with open(login) as f:
+                seen.append('secret-x' in f.read())
+            os.remove(login)  # another tab's helper may have cleared it after a minute
+            return 1, [], set(), ['ERROR: Connection reset']
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send'), mock.patch('xvs_host.attempt', side_effect=attempt), mock.patch('xvs_host.RETRY_SECONDS', 0), \
+                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
+            self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
+        self.assertEqual(seen, [True, True])
+
+    def test_a_login_that_cannot_be_written_is_explained_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.attempt') as tries, \
+                mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), mock.patch('xvs_host.LOGINS', os.path.join(d, '.logins')):
+            full = mock.Mock(side_effect=OSError(28, 'No space left on device'))
+            real = os.fdopen
+            def fdopen(fd, *a, **k):
+                f = real(fd, *a, **k)
+                return mock.MagicMock(__enter__=lambda _: mock.Mock(write=full), __exit__=lambda *_: f.close()) if k.get('encoding') else f
+            with mock.patch('os.fdopen', fdopen):
+                download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, self.COOKIES)
+            self.assertEqual(os.listdir(os.path.join(d, '.logins')), [])
+            self.assertEqual(tries.call_count, 0)
+            self.assertIn('login', send.call_args[0][0]['error'])
+            self.assertIn('space', send.call_args[0][0]['error'])
+
+    def test_a_login_that_is_still_open_is_deleted_once_it_is_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'login'); opened = open(path, 'w')
+            closing = threading.Timer(0.3, opened.close); closing.start(); self.addCleanup(closing.join)
+            really = os.remove
+            def windows(p):
+                if not opened.closed:
+                    raise PermissionError(13, 'in use')
+                really(p)
+            with mock.patch('os.remove', windows):
+                delete_login(path)
+            self.assertEqual(os.listdir(d), [])
 
     def test_reasons(self):
         self.assertEqual(classify('ERROR: No video could be found in this tweet'), 'No video in this post')
         self.assertIn('Use my Chrome login', classify('ERROR: NSFW tweet requires authentication'))
-        self.assertIn('switch', classify('ERROR: failed to decrypt cookies from chrome keychain'))
+        self.assertIn('refused', classify('ERROR: [TikTok] 1: Unable to download webpage: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)'))
         self.assertEqual(classify('x\nERROR: something odd'), 'something odd')
 
     def test_reasons_from_real_yt_dlp_output(self):
         hint = ' Use --cookies, --cookies-from-browser, --username and --password to log in.'
-        chrome = 'Extracting cookies from chrome\nExtracted 900 cookies from chrome\n'
         login = 'ERROR: [twitter] 1: NSFW tweet requires authentication.' + hint
         self.assertIn('needs a login', classify(login))
-        self.assertIn('needs a login', classify(chrome + login))
-        self.assertEqual(classify(chrome + 'ERROR: [twitter] 2: No video could be found in this tweet'), 'No video in this post')
+        self.assertEqual(classify('ERROR: [twitter] 2: No video could be found in this tweet'), 'No video in this post')
         self.assertEqual(classify('ERROR: [twitter] 3: No video formats found!; please report this issue on x'), 'No video in this post')
         self.assertIn('HTTP Error 404', classify('[twitter] Extracting loginov/status/1\nERROR: HTTP Error 404: Not Found'))
-        self.assertIn('Chrome cookies', classify('Extracted 0 cookies from chrome (900 could not be decrypted)\n' + login))
-        self.assertIn('Chrome cookies', classify('ERROR: could not find chrome cookies database'))
-
-    def test_unreadable_cookie_database(self):
-        start = 'Extracting cookies from chrome\n'
-        for error in ["ERROR: [Errno 13] Permission denied: '/h/Default/Cookies'", 'ERROR: file is not a database']:
-            self.assertIn('Chrome cookies', classify(start + error))
 
     def test_stays_on_x(self):
-        a = build_args('https://x.com/a/status/1', '/tmp/o', False)
+        a = build_args('https://x.com/a/status/1', '/tmp/o')
         self.assertEqual(a[a.index('--use-extractors') + 1], 'twitter,twitter:(?!shortener).*')
         self.assertEqual(classify('ERROR: No suitable extractor found for URL https://e.com'), 'No video in this post')
 
@@ -520,7 +645,7 @@ class HostProcessTest(unittest.TestCase):
             self.end()
 
     def send(self, *urls):
-        write_message(self.p.stdin, {'type': 'download', 'useCookies': False,
+        write_message(self.p.stdin, {'type': 'download',
                                      'items': [{'id': str(i), 'url': u} for i, u in enumerate(urls)]})
 
     def test_batch(self):
@@ -548,11 +673,13 @@ class HostProcessTest(unittest.TestCase):
             seen.append(read_message(self.p.stdout))
         return seen
 
+    LOGIN = [{'domain': '.x.com', 'name': 'auth', 'value': 'stand-in-login', 'path': '/', 'secure': True}]
+
     def test_no_login_hint_when_already_using_the_login(self):
-        write_message(self.p.stdin, {'type': 'download', 'useCookies': True,
+        write_message(self.p.stdin, {'type': 'download', 'cookies': self.LOGIN,
                                      'items': [{'id': '0', 'url': 'https://x.com/a/status/2'}]})
         self.assertEqual(self.finish()[-1]['error'], 'No video in this post')
-        write_message(self.p.stdin, {'type': 'download', 'useCookies': True, 'items': [{'id': '1', 'url': 'https://x.com/a/status/17'}]})
+        write_message(self.p.stdin, {'type': 'download', 'cookies': self.LOGIN, 'items': [{'id': '1', 'url': 'https://x.com/a/status/17'}]})
         self.assertIn('even with your Chrome login', self.finish()[-1]['error'])
 
     def test_post_details_are_sent_for_the_card(self):
@@ -957,6 +1084,30 @@ class HostProcessTest(unittest.TestCase):
         self.p.wait(timeout=10)
         time.sleep(0.2)
         self.assertFalse(alive(pid))
+
+    def test_the_login_does_not_outlive_the_helper(self):
+        logins = os.path.join(ROOT, 'helper', '.logins')
+        def kept():
+            found = []
+            for name in os.listdir(logins) if os.path.isdir(logins) else []:
+                try:
+                    with open(os.path.join(logins, name)) as f:
+                        found += [name] if self.tmp.name in f.read() else []
+                except FileNotFoundError:
+                    pass
+            return found
+        write_message(self.p.stdin, {'type': 'download', 'cookies': [{**self.LOGIN[0], 'value': self.tmp.name}], 'items': [{'id': '0', 'url': 'https://x.com/a/status/4'}]})
+        for _ in range(100):
+            if os.path.exists(self.pid) and open(self.pid).read():
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(kept()), 1)
+        if WINDOWS:  # where Chrome closes the pipe first, and a signal would end the helper on the spot
+            self.p.stdin.close()
+        else:
+            self.p.send_signal(signal.SIGTERM)
+        self.p.wait(timeout=10)
+        self.assertEqual(kept(), [])
 
     def test_closing_stdin_kills_downloads(self):
         self.send('https://x.com/a/status/4')

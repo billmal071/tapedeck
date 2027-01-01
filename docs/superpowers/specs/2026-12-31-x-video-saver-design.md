@@ -49,6 +49,11 @@ Other people should be able to use this, so the installer no longer needs Homebr
 - TikTok short links are followed to the full link first, so two links to one video are one post.
 - Still to come: a download page, so nobody has to clone the repository, and the Chrome Web Store. YouTube will also need a JavaScript runtime for yt-dlp.
 
+## Added 2027-01-01: the login comes from the extension
+yt-dlp used to read Chrome's cookie store itself. On a Mac that asked for the keychain password once per video, and on Windows it cannot work, because Chrome encrypts the store for itself only. Now the extension passes the cookies along.
+- `cookies` and the site permissions are optional: Chrome asks the first time the login is switched on, and they are given back when it is switched off. If Chrome stops sharing any of them, the switch goes off, says so, and gives back the rest.
+- Only the cookies of the post's own site reach yt-dlp, in a file only the user can read. It is deleted after each video and when the helper stops. One left by a crash is deleted when the helper next starts, or a minute later if it was left just before that. If the tab is closed within that minute, it goes at the start after.
+
 ## Added 2027-01-01: Windows and Linux
 The same extension and helper now run on Windows 10 and 11 and on Linux.
 - The helper stays one file. How yt-dlp is found and stopped, how files are locked and opened, and where downloads go are the only parts that differ.
