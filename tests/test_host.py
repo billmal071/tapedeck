@@ -90,6 +90,11 @@ def note(text):
         f.write(text + '\\n')
     os.rmdir(busy)
 note(url)
+if 'youtube' in url:
+    import json
+    with open(os.environ['FAKE_LOG'] + '.youtube', 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'args': sys.argv, 'deno': os.environ.get('DENO_DIR'), 'quiet': os.environ.get('DENO_NO_UPDATE_CHECK')}) + '\\n')
+    path = os.path.join(out, 'best.mp4' if '-S' not in sys.argv else 'usual.mp4'); os.makedirs(out, exist_ok=True); open(path, 'w').close(); finished(path); sys.exit()
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/17'):
@@ -182,7 +187,8 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(post_id(u), post)
         for u in ['https://www.tiktok.com/@a', 'https://www.tiktok.com/@a/live', 'https://www.tiktok.com/music/x-1', 'https://www.instagram.com/a',
                   'https://www.instagram.com/stories/a/1', 'https://www.instagram.com/p/A/../../x', 'https://www.tiktok.com.evil.io/@a/video/1',
-                  'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1']:
+                  'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ2',
+                  'https://youtu.be/aqz-KE-bpKQ', 'https://www.youtube.com/@Blender', 'https://www.youtube.com/watch?v=aqz-KE-bpK\u00e9']:
             self.assertFalse(valid_url(u), u)
 
     def test_does_not_suggest_the_chrome_login_when_it_is_already_on(self):
@@ -281,6 +287,83 @@ class UnitTest(unittest.TestCase):
         # The same handle and link id a person would recognise, whichever field each site puts them in.
         self.assertTrue(after('-o', 'https://vm.tiktok.com/ZMabc').startswith('%(uploader,channel|TikTok)s - %(id)s'))
         self.assertTrue(after('-o', 'https://www.instagram.com/p/A').startswith('%(channel,uploader|Instagram)s - %(playlist_id,id)s'))
+
+    YOUTUBE = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+
+    def test_youtube_is_saved_in_1080p_unless_the_best_is_wanted(self):
+        self.assertEqual(post_id(self.YOUTUBE), 'youtube:aqz-KE-bpKQ')
+        usual, best = build_args(self.YOUTUBE, '/tmp/o'), build_args(self.YOUTUBE, '/tmp/o', best=True)
+        for a in (usual, best):
+            self.assertEqual(a[a.index('--use-extractors') + 1], 'youtube')  # not youtube:tab: a whole channel
+            self.assertEqual(a[a.index('--parse-metadata') + 1], 'title:%(description)s')
+            self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '-f'], ['bv*[format_id!*=-sr]+ba/b'])  # not what AI made larger
+            self.assertEqual(a[-2:], ['--', self.YOUTUBE])
+        self.assertEqual(usual[usual.index('-S') + 1], 'res:1080,vcodec:h264,acodec:aac')
+        self.assertNotIn('-S', best)
+        names = [a[a.index('-o') + 1] for a in (usual, best)]
+        self.assertEqual(names[0], '%(channel,uploader|YouTube).40B - %(title).80B [%(id)s]%(playlist_index& #{}|)s.%(ext)s')
+        self.assertNotEqual(*names)  # or yt-dlp would take one for the other
+        for url in ('https://x.com/a/status/1', 'https://vm.tiktok.com/ZMabc', 'https://www.instagram.com/p/A'):
+            self.assertEqual(build_args(url, '/tmp/o', best=True), build_args(url, '/tmp/o'))
+            self.assertNotIn('-S', build_args(url, '/tmp/o'))
+
+    def test_the_two_qualities_of_a_video_are_kept_apart(self):
+        made = []
+        def attempt(url, out_dir, login, status, best=False):
+            made.append(best)
+            path = os.path.join(out_dir, 'best.mp4' if best else 'usual.mp4')
+            open(path, 'w').close()
+            return 0, [path], set(), []
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', attempt), mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')):
+            said = []
+            for best in (False, True, True, False):
+                download({'id': '1', 'url': self.YOUTUBE}, d, None, best)
+                last = send.call_args[0][0]
+                said.append((last['state'], os.path.basename(last['files'][0])))
+            download({'id': '2', 'url': 'https://x.com/a/status/1'}, d, None, False)
+            download({'id': '2', 'url': 'https://x.com/a/status/1'}, d, None, True)
+            self.assertEqual(send.call_args[0][0]['state'], 'skipped')  # the other sites have one quality: the best
+        self.assertEqual(said, [('saved', 'usual.mp4'), ('saved', 'best.mp4'), ('skipped', 'best.mp4'), ('skipped', 'usual.mp4')])
+        self.assertEqual(made, [False, True, False])
+
+    def test_youtubes_robot_check_gets_a_second_try(self):
+        said = 'ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication.'
+        for second, state in (((0, ['/d/a.mp4'], set(), []), 'saved'), ((1, [], set(), [said]), 'failed')):
+            with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', side_effect=[(1, [], set(), [said]), second]) as tries, \
+                    mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.RETRY_SECONDS', 0):
+                download({'id': '1', 'url': self.YOUTUBE}, d)
+            self.assertEqual((tries.call_count, send.call_args[0][0]['state']), (2, state))
+
+    def test_reasons_from_youtube(self):
+        def why(text, login=None):
+            return classify('ERROR: ' + text, login)
+        hint = ' Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ  for how to manually pass cookies'
+        for said, reason in (('Sign in to confirm your age. This video may be inappropriate for some users.' + hint, 'age-restricted'),
+                             ('Sign in to confirm you\u2019re not a bot.' + hint, 'robot'),
+                             ("Private video. Sign in if you've been granted access to this video." + hint, 'private'),
+                             ("Join this channel to get access to members-only content like this video, and other exclusive perks.", 'members'),
+                             ('This video is unavailable', 'removed'),
+                             ('Video unavailable. The uploader has not made this video available in your country', 'country'),
+                             ("Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour.", 'an hour'),
+                             ('Premieres in 2 hours', 'not started'), ('This live event will begin in 3 days.', 'not started')):
+            for login in (None, True, False):
+                got = why('[youtube] aqz-KE-bpKQ: ' + said, login)
+                self.assertIn(reason, got.lower())
+                self.assertNotIn('Chrome login', got)
+                self.assertNotIn('--cookies', got)
+        self.assertEqual(why('[youtube] aqz-KE-bpKQ: Something new'), 'Something new')
+        self.assertIn('refused', why('unable to download video data: HTTP Error 403: Forbidden'))
+
+    def test_no_login_goes_to_youtube_and_none_is_suggested(self):
+        cookies = [{'domain': d, 'name': 'SID', 'value': 'v', 'path': '/', 'secure': True} for d in ('.youtube.com', '.google.com', '.x.com')]
+        self.assertIsNone(self.login(self.YOUTUBE, cookies))
+        for said in ('ERROR: unable to download video data: HTTP Error 403: Forbidden', 'ERROR: [youtube] aqz-KE-bpKQ: No video formats found!'):
+            for given in (None, cookies):
+                with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', return_value=(1, [], set(), [said])), mock.patch('tapedeck.send') as send, \
+                        mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')):
+                    download({'id': '1', 'url': self.YOUTUBE}, d, given)
+                self.assertEqual(send.call_args[0][0]['state'], 'failed')
+                self.assertNotIn('Chrome login', send.call_args[0][0]['error'])
 
     def test_reasons_from_tiktok_and_instagram(self):
         self.assertEqual(classify('ERROR: [Instagram] A: There is no video in this post'), 'No video in this post')
@@ -660,6 +743,17 @@ class HostProcessTest(unittest.TestCase):
         self.assertTrue(done['1']['error'].startswith('No video in this post'))
         self.assertIn('Use my Chrome login', done['1']['error'])  # X hides some videos from logged-out visitors
         self.assertNotIn('evil.com', open(self.log).read())
+
+    def test_the_best_quality_is_passed_on_and_the_engine_keeps_to_our_folder(self):
+        for best in (True, False):
+            write_message(self.p.stdin, {'type': 'download', 'best': best, 'items': [{'id': '1', 'url': 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'}]})
+            self.assertEqual(self.finish()[-1]['state'], 'saved')
+        with open(self.log + '.youtube', encoding='utf-8') as f:
+            best, usual = map(json.loads, f)
+        self.assertNotIn('-S', best['args'])
+        self.assertIn('-S', usual['args'])
+        self.assertEqual(os.path.dirname(best['deno']), os.path.dirname(os.path.abspath(HOST)))  # where its .locks are too
+        self.assertEqual(best['quiet'], '1')
 
     def test_resumed_download_counts_as_saved(self):
         self.send('https://x.com/a/status/5')

@@ -44,6 +44,10 @@ test('a length in bare seconds reads as a time', () => {
   assert.equal(clock('2:10'), '2:10');
   assert.equal(clock(undefined), '');
 });
+test('thumbnails from YouTube are loaded', () => {
+  for (const good of ['https://i.ytimg.com/vi/aqz-KE-bpKQ/maxresdefault.jpg', 'https://i.ytimg.com/vi_webp/aqz-KE-bpKQ/maxresdefault.webp']) assert.equal(safeThumbnail(good), good);
+  for (const bad of ['https://i.ytimg.com.evil.io/a.jpg', 'http://i.ytimg.com/a.jpg', 'https://evil.io/i.ytimg.com/a.jpg']) assert.equal(safeThumbnail(bad), '');
+});
 test('thumbnails from TikTok and Instagram are loaded', () => {
   for (const good of ['https://p16-common-sign.tiktokcdn.com/a.image?x=1', 'https://p19.tiktokcdn-us.com/a', 'https://scontent-los4-1.cdninstagram.com/v/a.jpg', 'https://instagram.flos1-1.fna.fbcdn.net/a.jpg']) {
     assert.equal(safeThumbnail(good), good);
@@ -101,5 +105,5 @@ test('links already on their way are not queued twice', () => {
   assert.deepEqual(toQueue(items, shelf('downloading', 'failed')), [{ id: '1' }, { id: '9' }]);
 });
 test('a second try is explained', () => {
-  assert.equal(describe({ state: 'downloading', retrying: true }), 'Connection problem, trying again');
+  assert.equal(describe({ state: 'downloading', retrying: true }), "That didn't work. Trying again");
 });

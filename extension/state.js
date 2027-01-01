@@ -20,7 +20,7 @@ export const fileName = (path) => path.split(/[\\/]/).pop();
 
 export function describe({ state, percent = 0, part = 1, files = [], error, retrying }) {
   if (state === 'queued') return 'Waiting';
-  if (state === 'downloading' && retrying) return 'Connection problem, trying again';
+  if (state === 'downloading' && retrying) return "That didn't work. Trying again";
   if (state === 'downloading') return `Downloading ${part > 1 ? `part ${part}: ` : ''}${Math.round(percent)}%`;
   if (state === 'failed') return error;
   const label = state === 'skipped' ? 'Already saved' : 'Saved';
@@ -28,7 +28,7 @@ export function describe({ state, percent = 0, part = 1, files = [], error, retr
   return files.length > 1 ? `${label} ${files.length} videos: ${names}` : `${label} as ${names}`;
 }
 
-const PICTURES = /^https:\/\/(?:pbs\.twimg\.com|[\w.-]+\.(?:tiktokcdn(?:-us|-eu)?\.com|cdninstagram\.com|fbcdn\.net))\//;
+const PICTURES = /^https:\/\/(?:pbs\.twimg\.com|i\.ytimg\.com|[\w.-]+\.(?:tiktokcdn(?:-us|-eu)?\.com|cdninstagram\.com|fbcdn\.net))\//;
 export const safeThumbnail = (url) => (typeof url === 'string' && PICTURES.test(url) ? url : '');
 
 export const postText = (text = '') => text.replace(/(\s*https:\/\/t\.co\/\w+)+\s*$/, '').trim();
@@ -81,6 +81,6 @@ export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
 // Bump with VERSION in helper/tapedeck.py: the installed helper is a copy that can fall behind.
-export const HELPER_VERSION = 12;
+export const HELPER_VERSION = 13;
 export const OUTDATED = 'The helper is out of date. Run the Tape Deck installer again, then reload this page.';
 export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run the Tape Deck installer again, then reload this page.';

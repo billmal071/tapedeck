@@ -270,22 +270,23 @@ function start(items) {
   }
   render();
   if (!port) connect();
-  if (!$('cookies').checked) return port?.postMessage({ type: 'download', items });
+  const best = $('best').checked;
+  if (!$('cookies').checked) return port?.postMessage({ type: 'download', items, best });
   readLogin(items).catch(() => { if ($('cookies').checked) loginTaken(); })
-    .then((cookies) => port?.postMessage({ type: 'download', items, cookies }));
+    .then((cookies) => port?.postMessage({ type: 'download', items, best, cookies }));
 }
 
-const WRONG_KIND = "Profiles, stories and photos can't be saved. For an Instagram share link, open it and copy the address it leads to.";
+const WRONG_KIND = "Channels, playlists, profiles, stories and photos can't be saved. For an Instagram share link, open it and copy the address it leads to.";
 function skippedNote(text) {
   const n = otherLinks(text);
   if (!n) return '';
-  return `${n} link${n > 1 ? 's' : ''} skipped. ${notAVideo(text) ? WRONG_KIND : 'Only posts from X, TikTok and Instagram work.'}`;
+  return `${n} link${n > 1 ? 's' : ''} skipped. ${notAVideo(text) ? WRONG_KIND : 'Only links from YouTube, X, TikTok and Instagram work.'}`;
 }
 
 function linksNote() {
   const text = $('links').value.trim();
   if (!text || parseLinks(text).length) return skippedNote(text);
-  return notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a post on X, TikTok or Instagram.';
+  return notAVideo(text) ? `That link is not a video post. ${WRONG_KIND}` : 'No video links found. Copy the link of a video on YouTube, X, TikTok or Instagram.';
 }
 
 function backToQueue() {
@@ -383,6 +384,7 @@ $('tv-video').addEventListener('ended', () => {
   if (isBusy(rows)) { backToQueue(); render(); }
 });
 $('tv-video').addEventListener('play', () => { if (playing) playing.over = false; });
+$('best').addEventListener('change', () => chrome.storage.local.set({ best: $('best').checked }));
 $('cookies').addEventListener('change', async () => {
   if (!$('cookies').checked) {
     chrome.permissions.remove(LOGIN).catch(() => {});
@@ -397,7 +399,8 @@ $('cookies').addEventListener('change', async () => {
 chrome.permissions.onRemoved.addListener(async () => {
   if ($('cookies').checked && !await chrome.permissions.contains(LOGIN) && $('cookies').checked) loginTaken();
 });
-chrome.storage.local.get(['useCookies', 'calm'], (s) => {
+chrome.storage.local.get(['useCookies', 'best', 'calm'], (s) => {
+  $('best').checked = s.best === true;
   if (s.useCookies) chrome.permissions.contains(LOGIN).then((allowed) => (allowed ? showLogin(true) : loginTaken()));
   calm = s.calm ?? calm;
   showEffects();

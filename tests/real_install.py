@@ -1,6 +1,6 @@
 """One real install in a home of its own, then the installed helper saves a video and Chrome talks to it.
 
-Downloads 60 to 120 MB, so `unittest discover` leaves it out. Run: python3 -m unittest tests.real_install
+Downloads 100 to 160 MB, so `unittest discover` leaves it out. Run: python3 -m unittest tests.real_install
 """
 import base64, functools, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
 
@@ -78,6 +78,14 @@ class RealInstallTest(unittest.TestCase):
         print(ascii(ready))
         self.assertEqual((ready['type'], ready['version'], ready['ffmpeg']), ('ready', VERSION, True))
         self.assertTrue(ready['ytdlp'].startswith(self.runtime), ready)
+
+    def test_yt_dlp_has_its_engine_for_youtube(self):
+        python = os.path.join(self.runtime, 'python', 'python.exe' if WINDOWS else 'bin/python3')
+        system = os.path.join(os.environ['SystemRoot'], 'System32') if WINDOWS else '/usr/bin:/bin'
+        said = subprocess.run([python, '-I', '-m', 'yt_dlp', '--ignore-config', '-v'], capture_output=True, encoding='utf-8', errors='replace',
+                              env={**os.environ, 'PATH': os.path.join(self.runtime, 'bin') + os.pathsep + system}).stderr
+        self.assertRegex(said, r'JS runtimes: deno-\d')
+        self.assertRegex(said, r'yt_dlp_ejs-\d')
 
     def test_a_video_with_its_sound_apart_is_saved_and_sent_back(self):
         site, out, tools = os.path.join(self.home, 'site'), os.path.join(self.home, 'Vidéos 日本'), os.path.join(self.runtime, 'bin')

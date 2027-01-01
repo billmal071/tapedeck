@@ -88,7 +88,7 @@ class LinuxInstallTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.home), [])
 
     def test_says_how_much_it_downloads(self):
-        self.assertIn('about 120 MB', self.install().stdout)
+        self.assertIn('about 160 MB', self.install().stdout)
 
     SEALED = {'snap/chromium': 'Chromium from the Snap Store', '.var/app/com.google.Chrome': 'Google Chrome from Flathub',
               '.var/app/org.chromium.Chromium': 'Chromium from Flathub'}

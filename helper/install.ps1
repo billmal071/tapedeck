@@ -28,7 +28,7 @@ function Test-Program($program, $arguments) {
 }
 
 function Get-Python {
-    Write-Host 'Downloading what Tape Deck needs (about 70 MB).'
+    Write-Host 'Downloading what Tape Deck needs (about 110 MB).'
     $tag = $python_version.Split('+')[1]
     & curl.exe -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o python.tar.gz `
         "https://github.com/astral-sh/python-build-standalone/releases/download/$tag/cpython-$($python_version.Replace('+', '%2B'))-$build-install_only_stripped.tar.gz"
@@ -50,8 +50,14 @@ function Add-Tools {
     Write-Host 'Getting the latest yt-dlp and ffmpeg. This can take a minute or two.'
     # Without internet pip keeps the version it has and calls that a success, so yt-dlp is always fetched again.
     Install-Packages @('--force-reinstall', '--no-deps', 'yt-dlp')
-    Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg')
     [IO.Directory]::CreateDirectory("$runtime\bin") | Out-Null
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {  # Deno comes only for the other kind of processor, which Windows 11 can imitate
+        Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg')
+        Install-Packages @('--platform', 'win_amd64', '--no-deps', '--target', "$runtime\deno", 'deno')
+        Move-Item -LiteralPath "$runtime\deno\bin\deno.exe" -Destination "$runtime\bin\deno.exe"
+    } else {
+        Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg')
+    }
     [IO.File]::WriteAllText("$runtime\bin\yt-dlp.py", "import yt_dlp`r`nyt_dlp.main()`r`n")
     Get-ChildItem -LiteralPath "$runtime\python\Lib\site-packages\imageio_ffmpeg\binaries" -Filter 'ffmpeg*.exe' | Select-Object -First 1 |
         ForEach-Object { New-Item -ItemType HardLink -Path "$runtime\bin\ffmpeg.exe" -Value $_.FullName | Out-Null }

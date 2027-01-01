@@ -63,3 +63,10 @@ The same extension and helper now run on Windows 10 and 11 and on Linux.
 - `install.ps1` follows `install.sh`, for the PowerShell that comes with Windows, without administrator rights.
 - Browsers from the Snap Store (Ubuntu's own Chromium is one) and Flathub are shut off from other programs, so they cannot start the helper. The installer says so and points to Google Chrome.
 - GitHub tests every pull request on real Linux and Windows machines, including one real install that Chrome itself starts. The sites are not contacted: they turn data centres away.
+
+## Added 2027-01-01: YouTube
+- Public videos and Shorts. A link into a playlist saves only that video.
+- 1080p in H.264 and AAC is the standard, because it plays nearly everywhere. A switch asks for the best there is, up to 8K. The two are separate files with separate records.
+- No login, ever: yt-dlp warns that YouTube can ban accounts used with it. Age-restricted, private and members-only videos are explained instead.
+- yt-dlp needs Deno to run YouTube's own scripts. It comes from PyPI with yt-dlp, runs them without access to files or the network, and keeps its cache in the helper's folder. Windows on ARM gets the ordinary Windows version, which Windows 11 can run.
+- Facebook is next.

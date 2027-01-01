@@ -51,7 +51,7 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
@@ -67,12 +67,12 @@ class PageTest(unittest.TestCase):
 
     def test_old_helper_warning_is_not_replaced_by_a_skipped_note(self):
         self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true});
-            type('https://x.com/a/status/1 https://youtu.be/z'); $('go').click();
+            type('https://x.com/a/status/1 https://vimeo.com/1'); $('go').click();
             const t=$('notice').textContent; ok('both', t.includes('out of date') && t.includes('skipped'));''')
 
     def test_unfinished_links_join_what_is_being_typed(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/b/status/2'); host.drop();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13}); type('https://x.com/b/status/2'); host.drop();
             ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_a_reload_mid_download_keeps_the_unfinished_links(self):
@@ -90,7 +90,7 @@ class PageTest(unittest.TestCase):
             ok('cursor', $('links').selectionStart===3);''')
 
     def test_missing_tools_ask_for_a_reload(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12});
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:13});
             const t=$('notice').textContent; ok(t, t==='yt-dlp or ffmpeg is missing. Run the Tape Deck installer again, then reload this page.');''')
 
     def test_a_name_typed_for_a_link_is_sent(self):
@@ -184,7 +184,7 @@ class PageTest(unittest.TestCase):
             ok('sent', sent.at(-1).type==='download'); ok('focus', document.activeElement===$('links'));''')
 
     def test_tiktok_and_instagram_links_are_sent(self):
-        self.run_page('''type('https://vm.tiktok.com/ZMabc/ https://www.instagram.com/reel/CDU/?igsh=1 https://youtu.be/q');
+        self.run_page('''type('https://vm.tiktok.com/ZMabc/ https://www.instagram.com/reel/CDU/?igsh=1 https://vimeo.com/1');
             ok('others counted', $('notice').textContent.includes('1 link skipped') && $('notice').textContent.includes('TikTok'));
             const labels=[...document.querySelectorAll('#names label')].map(l=>l.textContent);
             ok(labels.join(), labels.join()==='Name 1, TikTok video,Name 2, Instagram reel');
@@ -196,7 +196,8 @@ class PageTest(unittest.TestCase):
             type('https://www.instagram.com/share/reel/Abc'); ok('alone '+notice(), notice().includes('share link') && notice().includes('not a video'));
             type('https://www.tiktok.com/@a/photo/12 https://x.com/a/status/1'); ok('mixed '+notice(), notice().startsWith('1 link skipped') && notice().includes('photos'));
             $('go').click(); ok('after sending '+notice(), notice().includes('photos'));
-            type('https://youtu.be/q'); ok('other site '+notice(), notice().includes('X, TikTok or Instagram') && !notice().includes('share'));''')
+            type('https://www.youtube.com/@Blender'); ok('channel '+notice(), notice().includes('not a video') && notice().includes('Channels'));
+            type('https://vimeo.com/1'); ok('other site '+notice(), notice().includes('YouTube, X, TikTok or Instagram') && !notice().includes('share'));''')
 
     def test_the_login_is_asked_for_once_and_sent_only_for_the_sites_in_use(self):
         self.run_page('''jar=[{domain:'.x.com',name:'a',value:'1'},{domain:'.tiktok.com',name:'b',value:'2'},{domain:'.twitter.com',name:'c',value:'3'}];
@@ -206,6 +207,22 @@ class PageTest(unittest.TestCase):
             const m=sent.filter(x=>x.type==='download').at(-1); ok(JSON.stringify(m.cookies), m.cookies.map(c=>c.name).join()==='a,c');
             $('cookies').click(); await wait(); ok('given back', !allowed && stored.useCookies===false);
             type('https://x.com/a/status/2'); $('go').click(); await wait(); ok('not sent when off', !('cookies' in sent.at(-1)) || sent.at(-1).cookies===undefined);''')
+
+    def test_youtube_never_gets_a_login(self):
+        self.run_page('''jar=[{domain:'.youtube.com',name:'y',value:'1'},{domain:'.google.com',name:'g',value:'1'},{domain:'.x.com',name:'a',value:'1'}];
+            $('cookies').click(); await wait(); ok('not asked for', !asked.origins.join().includes('youtu') && !asked.origins.join().includes('google'));
+            type('https://youtu.be/aqz-KE-bpKQ'); $('go').click(); await wait(); ok('none sent', sent.at(-1).type==='download' && sent.at(-1).cookies.length===0);
+            type('https://youtu.be/aqz-KE-bpK2 https://x.com/a/status/1'); $('go').click(); await wait(); ok('only the other one', sent.at(-1).cookies.map(c=>c.name).join()==='a');
+            ok('said', document.querySelector('.login small').textContent.includes('YouTube'));''')
+
+    def test_best_quality_is_off_until_it_is_asked_for_and_then_remembered(self):
+        self.run_page('''await wait(); ok('off', !$('best').checked); type('https://youtu.be/aqz-KE-bpKQ'); $('go').click(); ok('standard', sent.at(-1).type==='download' && !sent.at(-1).best);
+            st('youtube:aqz-KE-bpKQ',{state:'saved',files:['/d/a.mp4']}); $('best').click(); ok('remembered', stored.best===true);
+            type('https://youtu.be/aqz-KE-bpKQ'); ok('can be saved again', !$('go').disabled); $('go').click(); ok('best', sent.at(-1).best===true);
+            st('youtube:aqz-KE-bpKQ',{state:'failed',error:'x'}); $('best').click(); ok('forgotten', stored.best===false);
+            document.querySelector('.retry').click(); ok('a retry goes by the switch', sent.at(-1).type==='download' && !sent.at(-1).best);''')
+        self.run_page('''await wait(); ok('on', $('best').checked); $('cookies').click(); await wait(); type('https://youtu.be/aqz-KE-bpKQ'); $('go').click(); await wait();
+            ok('with a login too', sent.at(-1).best===true && !!sent.at(-1).cookies);''', before='stored.best=true;')
 
     def test_saying_no_to_the_login_leaves_it_off(self):
         self.run_page('''answer=false; $('cookies').click(); await wait();
@@ -223,20 +240,20 @@ class PageTest(unittest.TestCase):
             ok('still sent', sent.at(-1).type==='download' && !sent.at(-1).cookies); ok('now off', !$('cookies').checked && !stored.useCookies && $('notice').textContent.includes('switched off'));
             ok('the rest is given back', !allowed);''', before='stored.useCookies=true;allowed=true;')
         self.run_page('''await wait(); ok('off', !$('cookies').checked && !stored.useCookies); ok('given back', !allowed);
-            const t=()=>$('notice').textContent; host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12});
+            const t=()=>$('notice').textContent; host.message({type:'ready',ytdlp:null,ffmpeg:true,version:13});
             ok('still said once the helper answers: '+t(), t().includes('switched off') && t().includes('installer'));
             type('https://x.com/a/status/1'); ok('and while typing: '+t(), t().includes('switched off'));
             host.drop(); ok('and when the helper stops: '+t(), t().includes('switched off'));
             $('go').click(); await wait(); ok('until the next download: '+t(), !t().includes('switched off'));''', before='stored.useCookies=true;allowed=true;sites=false;')
 
     def test_skipped_links_are_still_mentioned_when_the_helper_starts_again(self):
-        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); host.drop();
-            type('https://x.com/a/status/1 https://example.com/b'); $('go').click(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13}); host.drop();
+            type('https://x.com/a/status/1 https://example.com/b'); $('go').click(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13});
             ok($('notice').textContent, $('notice').textContent.startsWith('1 link skipped'));''')
 
     def test_typing_does_not_repeat_a_notice_to_screen_readers(self):
         self.run_page('''let said=0; new MutationObserver(()=>said++).observe($('notice'),{childList:true,characterData:true,subtree:true});
-            host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12}); await wait(); ok('said once: '+said, said===1);
+            host.message({type:'ready',ytdlp:null,ffmpeg:true,version:13}); await wait(); ok('said once: '+said, said===1);
             for (const v of ['h','ht','htt','']) { type(v); await wait(5); } said=0;
             const link='https://x.com/a/status/1'; for (let i=20;i<=link.length;i++) { type(link.slice(0,i)); await wait(5); }
             type(link+' '); await wait(5); type(link+'  '); await wait(5); ok('quiet while the words stay the same: '+said, said<=2);''')
@@ -247,8 +264,8 @@ class PageTest(unittest.TestCase):
             $('cookies').click(); await wait(); ok('again', said===1);''')
 
     def test_a_note_about_links_goes_when_links_are_handed_back(self):
-        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'downloading',percent:5});
-            type('hello'); ok('said', $('notice').textContent.startsWith('No video links')); host.drop(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12});
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13}); type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'downloading',percent:5});
+            type('hello'); ok('said', $('notice').textContent.startsWith('No video links')); host.drop(); host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13});
             ok('links are back: '+$('links').value, $('links').value.includes('status/1')); ok('gone: '+$('notice').textContent, !$('notice').textContent.includes('No video links'));''')
 
     def test_switching_the_login_off_in_another_tab_shows_here(self):
@@ -260,7 +277,7 @@ class PageTest(unittest.TestCase):
             ok('on again by the time Chrome tells us', $('cookies').checked && allowed && $('notice').textContent==='');''', before='stored.useCookies=true;allowed=true;')
 
     def test_what_is_said_about_the_login_stays_true(self):
-        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:12}); const t=()=>$('notice').textContent;
+        self.run_page('''host.message({type:'ready',ytdlp:null,ffmpeg:true,version:13}); const t=()=>$('notice').textContent;
             answer=false; $('cookies').click(); await wait(); ok('no: '+t(), t().includes('stays off') && t().includes('installer'));
             answer=true; $('cookies').click(); await wait(); ok('yes: '+t(), $('cookies').checked && !t().includes('stays off') && t().includes('installer'));''')
 
@@ -293,7 +310,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_name_box_keeps_focus_when_links_come_back(self):
         self.run_page('''type('https://x.com/a/status/1'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:12}); type('https://x.com/b/status/2');
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:13}); type('https://x.com/b/status/2');
             const input=document.querySelector('#names input'); input.focus(); input.value='half ty'; input.dispatchEvent(new Event('input'));
             host.drop(); ok('two boxes', document.querySelectorAll('#names input').length===2);
             ok('still typing', document.activeElement===input && input.value==='half ty');''')
