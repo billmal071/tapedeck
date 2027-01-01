@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Native Messaging host for Tape Deck: runs yt-dlp for the extension."""
-import base64, fcntl, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
+import base64, http.client, json, os, re, shutil, signal, stat, struct, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
+
+WINDOWS = os.name == 'nt'
+if WINDOWS:
+    import ctypes, msvcrt, uuid
+else:
+    import fcntl
 
 # Per site: prefix of our post ids, accepted links (group 1 is the post), allowed yt-dlp extractors, file name.
 SITES = [
@@ -23,13 +29,82 @@ CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
-VERSION = 9  # must match HELPER_VERSION in extension/state.js
+DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³])\s*(\.|$)', re.I)  # Windows keeps these names for itself
+VERSION = 11  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
+record_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
 running = set()
 closing = False
 playing = None  # the latest request to send a video
+
+
+def find_ytdlp():
+    """The command that starts yt-dlp, or None. On Windows it is a Python script: a .bat would misread the % signs in our arguments."""
+    if WINDOWS:
+        script = shutil.which('yt-dlp.py', mode=os.F_OK)
+        return script and [sys.executable, '-I', '-X', 'utf8', script]
+    program = shutil.which('yt-dlp')
+    return program and [program]
+
+
+def end_downloads_with_us():
+    """Windows cannot signal yt-dlp and its ffmpeg together, so join a job that ends all we start when we end, however that happens."""
+    if WINDOWS:
+        kernel = ctypes.WinDLL('kernel32')
+        kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))  # stays open until we exit
+        limits = struct.pack('16xI124x', 0x2000)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION with only KILL_ON_JOB_CLOSE
+        kernel.SetInformationJobObject(job, 9, limits, len(limits))
+        kernel.AssignProcessToJobObject(job, ctypes.c_void_p(-1))  # -1 is this process
+
+
+def stop(proc):
+    if WINDOWS:
+        proc.kill()  # the job ends its ffmpeg
+    else:
+        os.killpg(proc.pid, signal.SIGTERM)  # yt-dlp and any ffmpeg it started
+
+
+def wait_for_turn(file):
+    """Hold this file until it is closed. Anyone else who wants it waits."""
+    if not WINDOWS:
+        return fcntl.flock(file, fcntl.LOCK_EX)
+    while True:
+        try:
+            return msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except PermissionError:
+            time.sleep(0.1)
+
+
+def open_ours(path, flags):
+    """Open a file in a folder of ours, but never through a link that someone put there."""
+    if not WINDOWS:
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if os.lstat(path).st_reparse_tag & 0x20000000:  # a symlink or junction; files kept in OneDrive lack this bit
+            raise OSError('a link')
+    except FileNotFoundError:
+        pass
+    return os.open(path, flags | os.O_BINARY, 0o600)
+
+
+def downloads_folder():
+    """Where this person keeps downloads: it may have been moved, or have a name in their own language."""
+    found = ''
+    if WINDOWS:
+        path = ctypes.c_wchar_p()
+        if ctypes.WinDLL('shell32').SHGetKnownFolderPath(uuid.UUID('374de290-123f-4565-9164-39c4925e467b').bytes_le, 0, None, ctypes.byref(path)) == 0:
+            found = path.value
+    elif sys.platform != 'darwin':
+        try:
+            found = os.fsdecode(subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True, timeout=5).stdout).removesuffix('\n')
+        except (OSError, subprocess.SubprocessError):
+            pass
+    home = os.path.expanduser('~')
+    # xdg-user-dir gives the home folder itself when it has no better answer.
+    return found if os.path.isabs(found) and os.path.normpath(found) != os.path.normpath(home) else os.path.join(home, 'Downloads')
 
 
 def find_site(url):
@@ -74,7 +149,7 @@ def full_link(url):
 
 def build_args(url, out_dir, use_cookies):
     _, extractors, template = find_site(url)
-    args = ['yt-dlp', '--ignore-config', '--no-quiet', '--newline', '--no-simulate',
+    args = ['--ignore-config', '--no-quiet', '--newline', '--no-simulate',
             '--progress-template', 'download:XVS %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
             '--print', 'before_dl:XVSINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
             '--print', 'after_move:XVSFILE %(filepath)s',
@@ -103,7 +178,7 @@ def classify(output, use_cookies=False):
     if 'ip address is blocked' in low:
         return 'TikTok would not show this post. It may be private or removed, or TikTok may be blocked on your connection.'
     if 'no module named expat' in low:
-        return 'yt-dlp on this computer cannot read this post. Run helper/install.sh again to fix it.'
+        return 'yt-dlp on this computer cannot read this post. Run the Tape Deck installer again to fix it.'
     # Reading cookies started but never reported how many it got.
     unread = 'Extracting cookies from' in output and not re.search(r'Extracted \d+ cookies', output)
     needs_login = re.search(r'authentication|\blog ?in\b|logged.in|nsfw|age-restricted|protected|--cookies', low)
@@ -143,9 +218,9 @@ def attempt(url, out_dir, use_cookies, status):
     with proc_lock:
         if closing:
             return None
-        proc = subprocess.Popen(build_args(url, out_dir, use_cookies), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                errors='replace', start_new_session=True)
+        proc = subprocess.Popen((find_ytdlp() or ['yt-dlp']) + build_args(url, out_dir, use_cookies), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
+                                **({'creationflags': subprocess.CREATE_NO_WINDOW} if WINDOWS else {'start_new_session': True}))
         running.add(proc)
     status('downloading', percent=0)
     log, files, already = [], [], set()
@@ -194,11 +269,10 @@ def download(item, out_dir, use_cookies):
     # Two tabs fetching one post would share a .part file, so they take turns.
     try:
         os.makedirs(LOCKS, mode=0o700, exist_ok=True)
-        fd = os.open(os.path.join(LOCKS, post.replace(':', '-') + '.lock'),
-                     os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-        turn = os.fdopen(fd, 'w')
-        fcntl.flock(turn, fcntl.LOCK_EX)
-        os.utime(fd)  # in use, so not old
+        lock = os.path.join(LOCKS, post.replace(':', '-') + '.lock')
+        turn = os.fdopen(open_ours(lock, os.O_WRONLY | os.O_CREAT), 'w')
+        wait_for_turn(turn)
+        os.utime(turn.fileno() if os.utime in os.supports_fd else lock)  # in use, so not old
     except OSError:
         turn = None
     try:
@@ -227,7 +301,7 @@ def download(item, out_dir, use_cookies):
             for own, path in moved:
                 try_move(own, path)  # still there only if the download failed
     except OSError:
-        status('failed', error='yt-dlp not found. Run helper/install.sh.')
+        status('failed', error='yt-dlp not found. Run the Tape Deck installer again.')
     except Exception as e:  # a row must never be left spinning
         status('failed', error=f'Unexpected problem: {type(e).__name__}')
     finally:
@@ -262,7 +336,7 @@ def shutdown(*_):
         closing = True
         for proc in running:
             try:
-                os.killpg(proc.pid, signal.SIGTERM)  # yt-dlp and any ffmpeg it started
+                stop(proc)
             except OSError:
                 pass
     os._exit(0)
@@ -273,25 +347,29 @@ def remember(out_dir, post, files, own, name, info, whole=True):
     line = json.dumps({'id': post, 'files': [os.path.basename(f) for f in files], 'own': [os.path.basename(f) for f in own],
                        'name': name, 'whole': whole, 'info': info})
     try:
-        fd = os.open(os.path.join(out_dir, RECORD), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-        with os.fdopen(fd, 'ab') as f:
+        # Appending is not a single step on Windows, so two at once could overwrite each other.
+        with record_lock, os.fdopen(open_ours(os.path.join(out_dir, RECORD), os.O_WRONLY | os.O_CREAT | os.O_APPEND), 'ab') as f:
             f.write(f'\n{line}\n'.encode())  # starts on a new line in case the last write was cut off
     except OSError:
         pass  # the video is saved; it would only be fetched again next time
 
 
+def plain_name(name):
+    """Is this only the name of a file, and not a way to another folder on any system?"""
+    return isinstance(name, str) and name not in ('', '.', '..') and not re.search(r'[/\\:\x00]', name)
+
+
 def recall(out_dir, post):
     """What an earlier download of this post left here: (path, yt-dlp's path) pairs, and whether that is all of it."""
     def plain(names):
-        return isinstance(names, list) and names and all(n == os.path.basename(n) and n not in ('', '.', '..') for n in names)
+        return isinstance(names, list) and names and all(plain_name(n) for n in names)
 
-    def same(n):  # how a Mac compares file names
+    def same(n):  # how Mac and Windows compare file names
         return unicodedata.normalize('NFC', n).casefold()
 
     entry, owner = None, {}
     try:
-        fd = os.open(os.path.join(out_dir, RECORD), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding='utf-8', errors='replace') as f:
+        with os.fdopen(open_ours(os.path.join(out_dir, RECORD), os.O_RDONLY), encoding='utf-8', errors='replace') as f:
             for line in f:
                 try:
                     e = json.loads(line)
@@ -319,12 +397,24 @@ def recall(out_dir, post):
 def safe_name(name):
     if not isinstance(name, str):
         return ''
-    name = re.sub(r'[\x00-\x1f\x7f/\\:]+', ' ', name).strip().lstrip('. ')
-    return name.encode(errors='ignore').decode().strip()
+    name = re.sub(r'[\x00-\x1f\x7f/\\:<>"|?*]+' if WINDOWS else r'[\x00-\x1f\x7f/\\:]+', ' ', name)
+    name = re.sub(r'^[\s.]+|[\s.]+$', '', name.encode(errors='ignore').decode())
+    return '_' + name if DEVICES.match(name) else name
+
+
+def fit(stem, folder, ext):
+    """Shorten a name to what can be stored, with room for a number."""
+    stem = stem.encode()[:180].decode(errors='ignore')  # of the 255 bytes a name may have
+    if WINDOWS:  # a whole path may have 259 UTF-16 units
+        room = 259 - len(os.path.join(folder, ext).encode('utf-16-le')) // 2 - len(' #99 (99)')
+        stem = stem.encode('utf-16-le')[:2 * max(room, 1)].decode('utf-16-le', errors='ignore')
+    return stem.strip()
 
 
 def move(path, target):
     """Rename without replacing anything: FileExistsError if the name is taken."""
+    if WINDOWS:
+        return os.rename(path, target)  # never replaces there, on any kind of drive
     try:
         os.link(path, target)
     except FileExistsError:
@@ -360,7 +450,7 @@ def rename(files, name):
     for number, path in enumerate(files, 1):
         folder, ext = os.path.dirname(path), os.path.splitext(path)[1]
         stem = name[:-len(ext)].rstrip() if ext and name.lower().endswith(ext.lower()) else name
-        stem = stem.encode()[:180].decode(errors='ignore').strip()  # leaves room for a number within the 255-byte limit
+        stem = fit(stem, folder, ext)
         if not stem:
             return files
         if len(files) > 1:
@@ -383,12 +473,11 @@ def send_video(name, token, out_dir, request):
     def refuse(error):
         send({'type': 'notice', 'token': token, 'error': error})
 
-    if not isinstance(name, str) or name != os.path.basename(name) or not name.endswith(('.mp4', '.m4a')):
+    if not plain_name(name) or not name.endswith(('.mp4', '.m4a')):
         return refuse("This kind of file can't play here. Open the videos folder instead.")
     try:
-        fd = os.open(os.path.join(out_dir, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, 'rb') as f:
-            info = os.fstat(fd)
+        with os.fdopen(open_ours(os.path.join(out_dir, name), os.O_RDONLY), 'rb') as f:
+            info = os.fstat(f.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise OSError('not a file')
             if info.st_size > MAX_PLAY:
@@ -419,8 +508,11 @@ def open_folder(out_dir):
     # Always our own folder, never a path from the page.
     try:
         os.makedirs(out_dir, exist_ok=True)
-        subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', out_dir],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if WINDOWS:
+            os.startfile(out_dir)
+        else:
+            subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', out_dir],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         send({'type': 'notice', 'error': 'Could not open the videos folder'})
 
@@ -428,7 +520,7 @@ def open_folder(out_dir):
 def handle(msg, pool, out_dir):
     global playing
     if msg.get('type') == 'ping':
-        send({'type': 'ready', 'version': VERSION, 'ytdlp': shutil.which('yt-dlp'), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+        send({'type': 'ready', 'version': VERSION, 'ytdlp': (find_ytdlp() or [None])[-1], 'ffmpeg': bool(shutil.which('ffmpeg'))})
     elif msg.get('type') == 'read':
         # Its own thread: sending a video must not hold up status messages or downloads.
         playing = object()
@@ -445,8 +537,9 @@ def handle(msg, pool, out_dir):
 
 def main():
     signal.signal(signal.SIGTERM, shutdown)
+    end_downloads_with_us()
     clear_old_locks()
-    out_dir = os.environ.get('XVS_DIR') or os.path.expanduser('~/Downloads/Tape Deck')
+    out_dir = os.environ.get('XVS_DIR') or os.path.join(downloads_folder(), 'Tape Deck')
     pool = ThreadPoolExecutor(2)
     while True:
         try:

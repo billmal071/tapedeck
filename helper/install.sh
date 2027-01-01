@@ -11,8 +11,9 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-x86_64) build=x86_64-apple-darwin; sum=f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0 ;;
   Linux-aarch64) build=aarch64-unknown-linux-gnu; sum=6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d ;;
   Linux-x86_64) build=x86_64-unknown-linux-gnu; sum=ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7 ;;
-  *) echo "Tape Deck works on Mac and Linux for now, not on this computer." >&2; exit 1 ;;
+  *) echo "This installer is for Mac and Linux, on a 64-bit computer. On Windows, run helper\\install.ps1 in PowerShell." >&2; exit 1 ;;
 esac
+downloads="$HOME/Downloads"
 case "$(uname -s)" in
   Darwin)
     app="$HOME/Library/Application Support/Tape Deck"
@@ -21,10 +22,16 @@ case "$(uname -s)" in
   *)
     app="$HOME/.local/share/tape-deck"
     old_app="$HOME/.local/share/x-video-saver"
-    chrome="$HOME/.config/google-chrome" ;;
+    chrome="${XDG_CONFIG_HOME:-$HOME/.config}/google-chrome"
+    chromium="${XDG_CONFIG_HOME:-$HOME/.config}/chromium"
+    # As downloads_folder in xvs_host.py: the home folder itself means there is no better answer.
+    case "$(xdg-user-dir DOWNLOAD 2>/dev/null || true)" in
+      "$HOME" | "$HOME/") ;;
+      /*) downloads="$(xdg-user-dir DOWNLOAD)" ;;
+    esac ;;
 esac
 old_videos="$HOME/Downloads/X Videos"
-videos="$HOME/Downloads/Tape Deck"
+videos="$downloads/Tape Deck"
 
 stop() { echo "$1" >&2; exit 1; }
 offline="Could not download what Tape Deck needs. Check your internet connection, then run this again."
@@ -36,6 +43,10 @@ fi
 case "$(ps -axwwo args=)" in
   *"$old_app/xvs_host.py"*) stop "Let any downloads finish, close the X Video Saver tab in Chrome, then run this again. Nothing was changed." ;;
 esac
+
+if command -v curl >/dev/null; then fetch() { curl -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o "$2" "$1"; }
+elif command -v wget >/dev/null; then fetch() { wget -nv --tries=3 --connect-timeout=20 -O "$2" "$1"; }  # all that a new Ubuntu has
+else stop "Tape Deck needs curl to download the rest. Install it (on Ubuntu: sudo apt install curl), then run this again. Nothing was changed."; fi
 
 matches() {  # is file $2 the one with checksum $1?
   if command -v shasum >/dev/null; then echo "$1  $2" | shasum -a 256 -c - >/dev/null 2>&1
@@ -49,9 +60,8 @@ if [ ! -x "$python" ]; then
   mkdir -p "$app"
   work="$(mktemp -d "$app/download.XXXXXX")"
   trap 'rm -rf "$work"; rmdir "$app" 2>/dev/null || true' EXIT
-  curl -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o "$work/python.tar.gz" \
-    "https://github.com/astral-sh/python-build-standalone/releases/download/${python_version#*+}/cpython-${python_version/+/%2B}-$build-install_only_stripped.tar.gz" \
-    || stop "$offline"
+  fetch "https://github.com/astral-sh/python-build-standalone/releases/download/${python_version#*+}/cpython-${python_version/+/%2B}-$build-install_only_stripped.tar.gz" \
+    "$work/python.tar.gz" || stop "$offline"
   matches "$sum" "$work/python.tar.gz" || stop "The download was not the file it should be, so it was not used. Run this again."
   tar -xzf "$work/python.tar.gz" -C "$work"
   rm -rf "$python_home"
@@ -85,6 +95,10 @@ with open(target, 'w') as f:
     json.dump({'name': 'dev.godofshinobi.xvs', 'description': 'Tape Deck helper', 'path': run,
                'type': 'stdio', 'allowed_origins': [f'chrome-extension://{ext_id}/']}, f, indent=2)
 PY
+if [ -d "${chromium:-}" ]; then
+  mkdir -p "$chromium/NativeMessagingHosts"
+  cp "$chrome/NativeMessagingHosts/dev.godofshinobi.xvs.json" "$chromium/NativeMessagingHosts/"
+fi
 
 for other in "$app"/python-*; do  # from an earlier version of this installer
   [ "$other" = "$python_home" ] || rm -rf "$other"

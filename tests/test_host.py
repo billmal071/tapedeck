@@ -303,7 +303,7 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(safe_name(name), used)
 
     def test_characters_only_windows_forbids_are_dropped_only_there(self):
-        for windows, used in [(True, 'Who won  A B'), (False, 'Who won? "A|B"*')]:
+        for windows, used in [(True, 'Who won   A B'), (False, 'Who won? "A|B"*')]:
             with mock.patch('xvs_host.WINDOWS', windows):
                 self.assertEqual(safe_name('Who won? "A|B"*'), used)
                 self.assertEqual(safe_name('a<b>c:d'), 'a b c d' if windows else 'a<b>c d')
@@ -619,7 +619,11 @@ class HostProcessTest(unittest.TestCase):
 
     def test_a_damaged_record_is_ignored(self):
         self.named('771', 'Holiday')
-        record = [n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if n.startswith('.')]
+        for _ in range(40):  # written just after the video is reported
+            record = [n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if n.startswith('.')]
+            if record:
+                break
+            time.sleep(0.05)
         self.assertEqual(len(record), 1)
         with open(os.path.join(self.tmp.name, 'out', record[0]), 'a') as f:
             f.write('{broken\n[1]\n{"id": "771", "files": ["../../etc/passwd"]}\n')
