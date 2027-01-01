@@ -11,7 +11,8 @@ FOLDER = 'Tape Deck for Chrome'
 
 
 def setUpModule():
-    subprocess.run(['node', os.path.join(ROOT, 'site', 'build.mjs')], check=True)
+    with tempfile.TemporaryDirectory(prefix='.deno', dir=os.path.join(ROOT, 'helper')):  # as Deno's own files, after a run from this folder
+        subprocess.run(['node', os.path.join(ROOT, 'site', 'build.mjs')], check=True)
 
 
 class SiteTest(unittest.TestCase):
