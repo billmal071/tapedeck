@@ -14,7 +14,9 @@ export const isBusy = (rows) => [...rows.values()].some((r) => r.state === 'queu
 export const disconnectNotice = (wasReady) =>
   wasReady
     ? 'The helper stopped. Press Download to try again.'
-    : 'The helper is not set up. Run helper/install.sh, then press Download.';
+    : 'The helper is not set up. Run the Tape Deck installer, then press Download.';
+
+export const fileName = (path) => path.split(/[\\/]/).pop();
 
 export function describe({ state, percent = 0, part = 1, files = [], error, retrying }) {
   if (state === 'queued') return 'Waiting';
@@ -22,7 +24,7 @@ export function describe({ state, percent = 0, part = 1, files = [], error, retr
   if (state === 'downloading') return `Downloading ${part > 1 ? `part ${part}: ` : ''}${Math.round(percent)}%`;
   if (state === 'failed') return error;
   const label = state === 'skipped' ? 'Already saved' : 'Saved';
-  const names = files.map((f) => f.split('/').pop()).join(', ');
+  const names = files.map(fileName).join(', ');
   return files.length > 1 ? `${label} ${files.length} videos: ${names}` : `${label} as ${names}`;
 }
 
@@ -79,6 +81,6 @@ export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
 // Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
-export const HELPER_VERSION = 9;
-export const OUTDATED = 'The helper is out of date. Run helper/install.sh, then reload this page.';
-export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run helper/install.sh, then reload this page.';
+export const HELPER_VERSION = 11;
+export const OUTDATED = 'The helper is out of date. Run the Tape Deck installer again, then reload this page.';
+export const MISSING_TOOLS = 'yt-dlp or ffmpeg is missing. Run the Tape Deck installer again, then reload this page.';

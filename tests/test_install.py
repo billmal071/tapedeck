@@ -57,6 +57,7 @@ def installed(home):
     program(os.path.join(home, APP, 'run.sh'), f'#!/bin/bash\n# runtime: {name}\nexit 0\n')
 
 
+@unittest.skipIf(os.name == 'nt', 'install.sh is for Mac and Linux')
 class InstallTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -206,8 +207,8 @@ class InstallTest(unittest.TestCase):
     def test_downloads_its_own_python_once(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as tools:
             self.network(tools)
-            for _ in range(2):
-                self.install(home, tools=tools)
+            self.assertIn('about 60 MB' if sys.platform == 'darwin' else 'about 120 MB', self.install(home, tools=tools).stdout)
+            self.install(home, tools=tools)
             asked = self.lines(tools, 'asked')
             self.assertEqual(len(asked), 1, asked)
             self.assertIn('https://github.com/astral-sh/python-build-standalone/releases/download/', asked[0])
@@ -416,6 +417,7 @@ class InstallTest(unittest.TestCase):
             done = self.install(home, check=False, tools=tools)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn('Mac and Linux', done.stderr)
+            self.assertIn('install.ps1', done.stderr)
             self.assertEqual(os.listdir(home), [])
 
 if __name__ == '__main__':

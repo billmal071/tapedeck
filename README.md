@@ -3,17 +3,23 @@
 Paste links from X (Twitter), TikTok and Instagram into a Chrome extension and save the videos to watch later. For personal use: only save what you are allowed to, and respect the people who posted it.
 
 ## Install (once)
-For Mac (and Linux, not tried yet), with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder.
-1. On GitHub press **Code**, then **Download ZIP**, and double-click the file. Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
-2. Open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return. It downloads about 60 MB.
+For Mac, Windows 10 and 11, and Linux, with Google Chrome. Nothing else is needed: Python, yt-dlp and ffmpeg come along, in Tape Deck's own folder. You do not need to be an administrator.
+1. On GitHub press **Code**, then **Download ZIP**, and double-click the file (on Windows, right-click it and choose **Extract All**). Move the folder it makes to where it can stay, such as your home folder: Chrome runs Tape Deck from there.
+2. Run the Tape Deck installer. It downloads about 70 MB, or about 120 MB on Linux.
+   - **Mac:** open Terminal (press ⌘ Space and type Terminal). Type `bash` and a space, drag `install.sh` from the `helper` folder onto the Terminal window, and press Return.
+   - **Windows:** open the `helper` folder, click the address bar, type `powershell` and press Enter. Then type `powershell -ExecutionPolicy Bypass -File install.ps1` and press Enter. A work computer may not allow this.
+   - **Linux:** open a terminal in the folder and run `bash helper/install.sh`. If you use Chromium, open it once first. Browsers from the Snap Store (such as Ubuntu's own Chromium) and Flathub cannot start helpers: use Google Chrome from [google.com/chrome](https://www.google.com/chrome/).
 3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
 
 To update, put the new folder in place of the old one, run the installer again and reload Tape Deck in `chrome://extensions`. If the installer fails or you stop it, the helper you had stays as it was: run the installer again when you can.
 
-To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's: in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck` (on Linux, `~/.local/share/tape-deck`). Your videos stay in Downloads.
+To remove it, take it out of `chrome://extensions` and delete its folder, and the helper's. Your videos stay in Downloads.
+- **Mac:** in Finder choose **Go**, then **Go to Folder**, and paste `~/Library/Application Support/Tape Deck`.
+- **Windows:** paste `%LOCALAPPDATA%` in the address bar of File Explorer and delete the `Tape Deck` folder there.
+- **Linux:** `~/.local/share/tape-deck`.
 
 ## Use
-Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Downloads/Tape Deck`. Keep the tab open until they finish.
+Click the Tape Deck icon, paste links one per line, press **Download**. Videos go to `Tape Deck` in your Downloads folder. Keep the tab open until they finish.
 
 Type a name under the paste box to choose the file name. A post you already saved is not downloaded again, even if you renamed it here; the list is kept in `.saved.jsonl` in the videos folder. Press **Watch** on a saved tape to play it on the TV.
 
@@ -26,7 +32,9 @@ The sites change often, and yt-dlp follows them. Run the installer again (step 2
 Posts on X, videos on TikTok (short links too), and posts and reels on Instagram. Not profiles, stories, live broadcasts or photo slideshows, and not Instagram's `/share/` links: open those first and copy the address.
 
 ## Tests
-`node --test tests/*.mjs` and `python3 -m unittest discover tests`
+`node --test "tests/*.test.mjs"` and `python3 -m unittest discover tests`
+
+`python3 -m unittest tests.real_install` installs for real in a temporary folder, saves a video made on the spot and starts the helper from Chrome. GitHub runs all of these on Linux and Windows for every pull request, and on a Mac too once it is on `main`.
 
 ## Notifications
-Chrome shows one when a batch finishes. If none appears, allow notifications for Chrome in macOS System Settings.
+Chrome shows one when a batch finishes. If none appears, allow notifications for Chrome in your system's settings.

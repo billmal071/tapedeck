@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome'].find((p) => existsSync(p));
+const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome',
+  `${process.env.ProgramFiles}\\Google\\Chrome\\Application\\chrome.exe`].find((p) => existsSync(p));
 const PAGE = new URL('../extension/app.html', import.meta.url).href;
 const STUB = `window.sent = []; window.host = {};
 window.chrome = { storage: { local: { get: (k, cb) => setTimeout(() => cb({})), set() {} } }, notifications: { create() {} },

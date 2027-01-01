@@ -1,10 +1,68 @@
-import base64, http.client, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
+import base64, contextlib, http.client, http.server, io, json, os, re, signal, struct, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
+
+WINDOWS = os.name == 'nt'
+if WINDOWS:
+    import _winapi, ctypes, uuid
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 HOST = os.path.join(ROOT, 'helper', 'xvs_host.py')
 sys.path.insert(0, os.path.join(ROOT, 'helper'))
-from xvs_host import build_args, classify, download, full_link, post_id, clear_old_locks, read_message, redirect_of, rename, safe_name, valid_url, write_message  # noqa: E402
+from xvs_host import (build_args, classify, clear_old_locks, download, downloads_folder, full_link, open_folder, plain_name, post_id,  # noqa: E402
+                      read_message, redirect_of, remember, rename, safe_name, valid_url, write_message)
+
+on_windows = unittest.skipUnless(WINDOWS, 'about Windows only')
+INSTALL_AGAIN = 'Run the Tape Deck installer again'
+
+
+def program(folder, name, text):
+    """Puts a stand-in where the helper looks for programs: Windows runs yt-dlp as a Python script."""
+    path = os.path.join(folder, name + '.py' * WINDOWS)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.chmod(path, 0o755)
+
+
+def symlink(target, link):
+    try:
+        os.symlink(target, link)
+    except OSError as e:
+        if getattr(e, 'winerror', None) == 1314:
+            raise unittest.SkipTest('Windows lets only some accounts make symlinks')
+        raise
+
+
+def alive(pid):
+    if not WINDOWS:
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+    try:
+        handle = _winapi.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+    except OSError:
+        return False
+    try:
+        return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+@contextlib.contextmanager
+def downloads_moved():
+    """Moves this Windows account's Downloads to a folder of ours, as OneDrive does, and puts it back after."""
+    if not os.environ.get('CI'):
+        raise unittest.SkipTest('changes where this account keeps its downloads')
+    folder, before = uuid.UUID('374de290-123f-4565-9164-39c4925e467b').bytes_le, downloads_folder()
+    with tempfile.TemporaryDirectory(suffix=' OneDrive 日本') as moved:
+        try:
+            if ctypes.windll.shell32.SHSetKnownFolderPath(folder, 0, None, ctypes.c_wchar_p(moved)):
+                raise OSError('Downloads could not be moved')
+            yield moved
+        finally:
+            ctypes.windll.shell32.SHSetKnownFolderPath(folder, 0, None, ctypes.c_wchar_p(before))
+
 
 FAKE = '''#!/usr/bin/env python3
 import os, sys, time
@@ -21,7 +79,17 @@ for i, a in enumerate(sys.argv):
               '{"uploader": "A", "uploader_id": "a", "description": "hello https://t.co/x", "thumbnail": "https://pbs.twimg.com/t.jpg", "duration_string": "0:12", "other": 1}'), flush=True)
 def finished(path):
     print(done.replace('%(filepath)s', path), flush=True)
-open(os.environ['FAKE_LOG'], 'a').write(url + '\\n')
+def note(text):
+    busy = os.environ['FAKE_LOG'] + '.busy'
+    while True:
+        try:
+            os.mkdir(busy); break
+        except (FileExistsError, PermissionError):
+            time.sleep(0.01)  # on Windows two that append at once can overwrite each other
+    with open(os.environ['FAKE_LOG'], 'a') as f:
+        f.write(text + '\\n')
+    os.rmdir(busy)
+note(url)
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/17'):
@@ -30,6 +98,15 @@ if url.endswith('/3'):
     print('[download] ' + out + '/x.mp4 has already been downloaded'); finished(out + '/x.mp4'); sys.exit()
 if url.split('/')[-1].startswith('4'):
     open(os.environ['FAKE_PID'], 'w').write(str(os.getpid())); time.sleep(30)
+if url.endswith('/20'):
+    import subprocess
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+    open(os.environ['FAKE_PID'], 'w').write(str(child.pid)); time.sleep(30)
+if url.endswith('/18'):
+    path = os.path.join(out, 'Café 日本 🎬 - 18.mp4'); os.makedirs(out, exist_ok=True); open(path, 'w').close(); finished(path); sys.exit()
+if url.endswith('/19'):
+    import ctypes
+    sys.exit('ERROR: window %d' % ctypes.windll.kernel32.GetConsoleWindow())
 if url.endswith('/5'):
     print('[download] ' + out + '/r.fhls-1.mp4 has already been downloaded'); finished(out + '/r.mp4'); sys.exit()
 if url.endswith('/9'):
@@ -204,7 +281,7 @@ class UnitTest(unittest.TestCase):
         self.assertIn('private', blocked)
         self.assertIn('connection', blocked)
         self.assertIn('needs a login', classify('ERROR: [Instagram] A: This content is unreachable. Use --cookies, --cookies-from-browser, --username and --password to log in'))
-        self.assertIn('install.sh', classify('ERROR: No module named expat; use SimpleXMLTreeBuilder instead'))
+        self.assertIn(INSTALL_AGAIN, classify('ERROR: No module named expat; use SimpleXMLTreeBuilder instead'))
 
     def test_args(self):
         a = build_args('https://x.com/a/status/1', '/tmp/o', False)
@@ -265,7 +342,7 @@ class UnitTest(unittest.TestCase):
             real, link = os.path.join(d, 'Holiday.mp4'), os.path.join(d, 'a - 50.mp4')
             with open(real, 'w') as f:
                 f.write('video')
-            os.symlink('Holiday.mp4', link)
+            symlink('Holiday.mp4', link)
             rename([link], 'Holiday')
             with open(real) as f:
                 self.assertEqual(f.read(), 'video')
@@ -297,6 +374,107 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(os.path.basename(rename([path], 'Holiday')[0]), 'Holiday.mp4')
             self.assertEqual(os.listdir(d), ['Holiday.mp4'])
 
+    def test_names_windows_gives_to_devices_are_changed_everywhere(self):
+        for name, used in [('CON', '_CON'), ('nul.mp4', '_nul.mp4'), ('Com1 .backup', '_Com1 .backup'), ('LPT\u00b9', '_LPT\u00b9'),
+                           ('Conference', 'Conference'), ('my con', 'my con'), ('com', 'com'), ('COM10', 'COM10')]:
+            self.assertEqual(safe_name(name), used)
+
+    def test_dots_and_spaces_at_the_ends_of_a_name_are_dropped_everywhere(self):
+        for name, used in [('Wait...', 'Wait'), (' a. . ', 'a'), ('.\u3000.hidden', 'hidden'), ('...', ''), ('v1.5 final', 'v1.5 final')]:
+            self.assertEqual(safe_name(name), used)
+
+    def test_characters_only_windows_forbids_are_dropped_only_there(self):
+        for windows, used in [(True, 'Who won   A B'), (False, 'Who won? "A|B"*')]:
+            with mock.patch('xvs_host.WINDOWS', windows):
+                self.assertEqual(safe_name('Who won? "A|B"*'), used)
+                self.assertEqual(safe_name('a<b>c:d'), 'a b c d' if windows else 'a<b>c d')
+
+    def test_only_a_bare_file_name_is_plain(self):
+        for name in ('a.mp4', 'Café 日本 🎬.mp4', 'a #1.mp4', '.saved.jsonl', 'a..b.mp4'):
+            self.assertTrue(plain_name(name), name)
+        for name in ('', '.', '..', '../a.mp4', 'b/a.mp4', '/a.mp4', '..\\a.mp4', 'b\\a.mp4', '\\\\pc\\b\\a.mp4', 'C:\\a.mp4', 'C:a.mp4',
+                     'a.mp4:b.mp4', 'a\x00.mp4', None, 7, ['a.mp4']):
+            self.assertFalse(plain_name(name), name)
+
+    def test_linux_says_where_downloads_go(self):
+        with tempfile.TemporaryDirectory() as home:
+            usual = os.path.join(home, 'Downloads')
+            for said, used in [(home + '/Téléchargements', home + '/Téléchargements'), (home, usual), (home + '/', usual), ('', usual), ('Downloads', usual)]:
+                with mock.patch('xvs_host.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
+                        mock.patch('subprocess.run', return_value=mock.Mock(stdout=os.fsencode(said + '\n'))) as run:
+                    self.assertEqual(downloads_folder(), used)
+                self.assertEqual(run.call_args[0][0], ['xdg-user-dir', 'DOWNLOAD'])
+                self.assertEqual(run.call_args[1]['stdin'], subprocess.DEVNULL)  # ours is the line to Chrome
+            for problem in (FileNotFoundError(), subprocess.TimeoutExpired('xdg-user-dir', 5)):
+                with mock.patch('xvs_host.WINDOWS', False), mock.patch('sys.platform', 'linux'), mock.patch.dict(os.environ, HOME=home, USERPROFILE=home), \
+                        mock.patch('subprocess.run', side_effect=problem):
+                    self.assertEqual(downloads_folder(), usual)
+
+    @on_windows
+    def test_windows_says_where_downloads_go(self):
+        self.assertEqual(downloads_folder().lower(), os.path.expanduser(r'~\Downloads').lower())
+        with downloads_moved() as moved:
+            asked = subprocess.run([sys.executable, '-X', 'utf8', '-c', 'import xvs_host; print(xvs_host.downloads_folder())'],
+                                   cwd=os.path.join(ROOT, 'helper'), capture_output=True, encoding='utf-8', check=True).stdout.strip()
+            self.assertEqual(asked, moved)
+
+    @on_windows
+    def test_windows_opens_only_the_videos_folder(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.startfile') as opened:
+            open_folder(os.path.join(d, 'out'))
+            opened.assert_called_once_with(os.path.join(d, 'out'))
+            self.assertTrue(os.path.isdir(os.path.join(d, 'out')))
+
+    @on_windows
+    def test_a_long_name_in_a_deep_folder_still_fits_in_a_windows_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = os.path.join(d, 'f' * (200 - len(d))); os.mkdir(folder)
+            paths = [os.path.join(folder, n) for n in ('a.mp4', 'b.mp4')]
+            for path in paths:
+                open(path, 'w').close()
+            for name in ('x' * 180, '🎬' * 45):
+                paths = rename(paths, name)
+                for path in paths:
+                    self.assertTrue(os.path.exists(path))
+                    self.assertTrue(os.path.basename(path).startswith(name[:5]), path)
+                    self.assertLess(len(path.encode('utf-16-le')) // 2, 260)
+
+    def test_records_written_at_the_same_moment_are_all_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            def write(n):
+                for i in range(200):
+                    remember(d, f'{n}-{i}', ['a.mp4'], ['a.mp4'], '', {})
+            threads = [threading.Thread(target=write, args=(n,)) for n in range(4)]
+            for x in threads:
+                x.start()
+            for x in threads:
+                x.join()
+            with open(os.path.join(d, '.saved.jsonl'), encoding='utf-8') as f:
+                posts = [json.loads(line)['id'] for line in f if line.strip()]
+            self.assertEqual(len(set(posts)), 800)
+
+    def test_tabs_that_save_at_the_same_moment_lose_no_record(self):
+        code = ("import sys; from xvs_host import remember; print(1, flush=True); sys.stdin.readline()\n"
+                "for i in range(50): remember(sys.argv[1], f'{sys.argv[2]}-{i}', ['a.mp4'], ['a.mp4'], '', {})")
+        with tempfile.TemporaryDirectory() as d:
+            tabs = [subprocess.Popen([sys.executable, '-c', code, d, str(n)], cwd=os.path.join(ROOT, 'helper'), env={**os.environ, 'TAPE_DECK': d},
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE) for n in range(4)]
+            for tab in tabs:
+                tab.stdout.readline()
+            for tab in tabs:
+                tab.stdin.write(b'\n'); tab.stdin.flush()
+            for tab in tabs:
+                tab.communicate(timeout=60)
+            with open(os.path.join(d, '.saved.jsonl'), encoding='utf-8') as f:
+                posts = [json.loads(line)['id'] for line in f if line.strip()]
+        self.assertEqual(len(set(posts)), 200)
+
+    def test_a_missing_yt_dlp_says_what_to_do(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('xvs_host.send') as send, mock.patch('xvs_host.LOCKS', os.path.join(d, '.locks')), \
+                mock.patch.dict(os.environ, PATH=d):
+            download({'id': '1', 'url': 'https://x.com/a/status/1'}, d, False)
+        self.assertEqual(send.call_args[0][0]['error'], f'yt-dlp not found. {INSTALL_AGAIN}.')
+
     def test_half_an_emoji_in_a_name_is_dropped(self):
         self.assertEqual(safe_name('clip \ud83d'), 'clip')
 
@@ -308,16 +486,38 @@ class UnitTest(unittest.TestCase):
 class HostProcessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
-        fake = os.path.join(t, 'yt-dlp'); open(fake, 'w').write(FAKE); os.chmod(fake, 0o755)
+        program(t, 'yt-dlp', FAKE)
         self.log, self.pid = os.path.join(t, 'log'), os.path.join(t, 'pid')
         for name in ('open', 'xdg-open'):
-            path = os.path.join(t, name); open(path, 'w').write('#!/bin/sh\necho "$1" > "$FAKE_LOG.opened"\n'); os.chmod(path, 0o755)
-        env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
-                   FAKE_LOG=self.log, FAKE_PID=self.pid)
-        self.p = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+            program(t, name, '#!/bin/sh\necho "$1" > "$FAKE_LOG.opened"\n')
+        self.env = dict(os.environ, PATH=t + os.pathsep + os.environ['PATH'], XVS_DIR=os.path.join(t, 'out'),
+                        FAKE_LOG=self.log, FAKE_PID=self.pid)
+        self.start()
+
+    def start(self):
+        self.p = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=self.env,
+                                  creationflags=subprocess.CREATE_NEW_CONSOLE if WINDOWS else 0)
+
+    def end(self):
+        self.p.kill(); self.p.wait(); self.p.stdin.close(); self.p.stdout.close()
 
     def tearDown(self):
-        self.p.kill(); self.p.wait(); self.p.stdin.close(); self.p.stdout.close(); self.tmp.cleanup()
+        self.end(); self.tmp.cleanup()
+
+    def test_videos_go_to_this_persons_own_downloads(self):
+        home = os.path.join(self.tmp.name, 'home')
+        program(self.tmp.name, 'xdg-user-dir', '#!/bin/sh\n[ "$1" = DOWNLOAD ] && echo "$HOME/Téléchargements"\n')
+        usual = os.path.join(home, 'Downloads' if sys.platform == 'darwin' else 'Téléchargements')
+        with downloads_moved() if WINDOWS else contextlib.nullcontext(usual) as downloads:
+            self.end()
+            del self.env['XVS_DIR']
+            self.env['HOME'] = home
+            self.start()
+            self.send('https://x.com/a/status/18')
+            path = os.path.join(downloads, 'Tape Deck', 'Café 日本 🎬 - 18.mp4')
+            self.assertEqual(self.finish()[-1].get('files'), [path])
+            self.assertTrue(os.path.isfile(path))
+            self.end()
 
     def send(self, *urls):
         write_message(self.p.stdin, {'type': 'download', 'useCookies': False,
@@ -395,6 +595,7 @@ class HostProcessTest(unittest.TestCase):
         write_message(self.p.stdin, {'type': 'download', 'items': [{'id': '0', 'url': 'https://x.com/a/status/13'}]})
         self.assertEqual(self.finish()[-1]['state'], 'failed')
 
+    @unittest.skipIf(WINDOWS, 'Windows opens a folder itself, not through a program that a test can stand in for')
     def test_open_shows_only_the_videos_folder(self):
         write_message(self.p.stdin, {'type': 'open', 'path': '/etc'})
         for _ in range(400):
@@ -417,7 +618,7 @@ class HostProcessTest(unittest.TestCase):
         link = os.path.join(locks, '99001.lock')
         if os.path.lexists(link):
             os.remove(link)
-        os.symlink(target, link)
+        symlink(target, link)
         self.addCleanup(os.remove, link)
         self.send('https://x.com/a/status/99001')
         self.assertEqual(self.finish()[-1]['state'], 'saved')
@@ -445,7 +646,7 @@ class HostProcessTest(unittest.TestCase):
 
     def test_the_helper_says_which_version_it_is(self):
         write_message(self.p.stdin, {'type': 'ping'})
-        with open(os.path.join(ROOT, 'extension', 'state.js')) as f:
+        with open(os.path.join(ROOT, 'extension', 'state.js'), encoding='utf-8') as f:
             wanted = int(re.search(r'HELPER_VERSION = (\d+)', f.read())[1])
         self.assertEqual(read_message(self.p.stdout)['version'], wanted)
 
@@ -532,13 +733,17 @@ class HostProcessTest(unittest.TestCase):
 
     def test_a_damaged_record_is_ignored(self):
         self.named('771', 'Holiday')
-        record = [n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if n.startswith('.')]
+        for _ in range(40):  # written just after the video is reported
+            record = [n for n in os.listdir(os.path.join(self.tmp.name, 'out')) if n.startswith('.')]
+            if record:
+                break
+            time.sleep(0.05)
         self.assertEqual(len(record), 1)
         with open(os.path.join(self.tmp.name, 'out', record[0]), 'a') as f:
             f.write('{broken\n[1]\n{"id": "771", "files": ["../../etc/passwd"]}\n')
         again = self.named('771', 'Holiday')
         self.assertEqual(again['state'], 'skipped')
-        self.assertTrue(again['files'][0].endswith('/out/Holiday.mp4'))
+        self.assertEqual(again['files'], [os.path.join(self.tmp.name, 'out', 'Holiday.mp4')])
 
     def test_a_post_that_was_partly_live_is_checked_again(self):
         self.named('773', 'game')
@@ -592,7 +797,7 @@ class HostProcessTest(unittest.TestCase):
         for path, text in ((outside, line), (os.path.join(out, 'x.mp4'), '')):
             with open(path, 'w') as f:
                 f.write(text)
-        os.symlink(outside, os.path.join(out, '.saved.jsonl'))
+        symlink(outside, os.path.join(out, '.saved.jsonl'))
         self.assertEqual(self.named('771', None)['state'], 'saved')
         with open(outside) as f:
             self.assertEqual(f.read(), line)
@@ -668,10 +873,53 @@ class HostProcessTest(unittest.TestCase):
     def test_only_videos_in_the_folder_can_be_read(self):
         out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
         secret = os.path.join(self.tmp.name, 'secret.mp4'); open(secret, 'w').write('no')
-        os.symlink(secret, os.path.join(out, 'link.mp4'))
+        symlink(secret, os.path.join(out, 'link.mp4'))
         open(os.path.join(out, 'notes.txt'), 'w').write('no')
         for name in ('../secret.mp4', secret, 'link.mp4', 'notes.txt', 'gone.mp4', None):
             self.assertEqual(self.read_back(name)['type'], 'notice', name)
+
+    def test_a_path_out_of_the_folder_is_refused_however_it_is_written(self):
+        out = os.path.join(self.tmp.name, 'out'); os.makedirs(os.path.join(out, 'in'))
+        for path in (os.path.join(self.tmp.name, 'secret.mp4'), os.path.join(out, 'in', 'clip.mp4'), os.path.join(out, 'clip.mp4')):
+            with open(path, 'w') as f:
+                f.write('no')
+        for name in ('..\\secret.mp4', 'in\\clip.mp4', self.tmp.name + '\\secret.mp4', os.path.splitdrive(out)[0] + 'clip.mp4' if WINDOWS else 'C:clip.mp4',
+                     'clip.mp4:clip.mp4', 'NUL.mp4', 'a\x00.mp4'):
+            self.assertEqual(self.read_back(name)['type'], 'notice', name)
+
+    @on_windows
+    def test_a_junction_is_neither_read_nor_used_as_the_record(self):
+        out, outside = os.path.join(self.tmp.name, 'out'), os.path.join(self.tmp.name, 'outside')
+        os.makedirs(out); os.makedirs(outside)
+        for name in ('link.mp4', '.saved.jsonl'):
+            _winapi.CreateJunction(outside, os.path.join(out, name))
+        self.assertEqual(self.read_back('link.mp4')['type'], 'notice')
+        self.assertEqual(self.named('771', None)['state'], 'saved')
+        self.assertEqual(os.listdir(outside), [])
+
+    def test_a_message_can_have_any_length(self):
+        # A stream in Windows text mode would change or stop at these bytes in the length.
+        for size in (0x1A, 0x0A0D, 0x0D0A, 0x1A1A):
+            pad = 'x' * (size - len(json.dumps({'type': 'ping', 'pad': ''})))
+            write_message(self.p.stdin, {'type': 'ping', 'pad': pad})
+            self.assertEqual(read_message(self.p.stdout)['type'], 'ready')
+        for size in range(256):
+            write_message(self.p.stdin, {'type': 'read', 'name': 'gone.mp4', 'token': 'x' * size})
+            self.assertEqual(read_message(self.p.stdout)['token'], 'x' * size)
+
+    def test_emoji_and_other_alphabets_in_file_names(self):
+        path = os.path.join(self.tmp.name, 'out', 'Café 日本 🎬 - 18.mp4')
+        self.send('https://x.com/a/status/18')
+        self.assertEqual(self.finish()[-1]['files'], [path])
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual([os.path.basename(f) for f in self.named('18', 'Ọjọ́ 🎉')['files']], ['Ọjọ́ 🎉.mp4'])
+        self.assertEqual(self.in_folder(), ['Ọjọ́ 🎉.mp4'])
+        self.assertEqual(self.named('18', None)['state'], 'skipped')
+
+    @on_windows
+    def test_yt_dlp_gets_no_window_of_its_own(self):
+        self.send('https://x.com/a/status/19')
+        self.assertEqual(self.finish()[-1]['error'], 'window 0')
 
     def test_nonzero_exit_is_a_failure(self):
         self.send('https://x.com/a/status/6')
@@ -708,8 +956,7 @@ class HostProcessTest(unittest.TestCase):
         self.p.send_signal(signal.SIGTERM)
         self.p.wait(timeout=10)
         time.sleep(0.2)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(pid, 0)
+        self.assertFalse(alive(pid))
 
     def test_closing_stdin_kills_downloads(self):
         self.send('https://x.com/a/status/4')
@@ -721,8 +968,20 @@ class HostProcessTest(unittest.TestCase):
         self.p.stdin.close()
         self.p.wait(timeout=10)
         time.sleep(0.2)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(pid, 0)
+        self.assertFalse(alive(pid))
+
+    def test_closing_stdin_also_ends_what_yt_dlp_started(self):
+        self.send('https://x.com/a/status/20')
+        for _ in range(100):
+            if os.path.exists(self.pid) and open(self.pid).read():
+                break
+            time.sleep(0.05)
+        pid = int(open(self.pid).read())
+        self.assertTrue(alive(pid))
+        self.p.stdin.close()
+        self.p.wait(timeout=10)
+        time.sleep(0.2)
+        self.assertFalse(alive(pid))
 
 if __name__ == '__main__':
     unittest.main()
