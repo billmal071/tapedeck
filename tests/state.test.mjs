@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStatus, clock, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
+import { applyStatus, clock, describe, onScreen, osd, disconnectNotice, isBusy, postText, safeThumbnail, summary } from '../extension/state.js';
 
 const rows = () => new Map([['1', { id: '1', url: 'u1', state: 'queued' }], ['2', { id: '2', url: 'u2', state: 'queued' }]]);
 
@@ -58,4 +58,22 @@ test('the summary counts what is left and what failed', () => {
   assert.equal(summary(rows()), '');
   assert.equal(summary(rows('saved', 'downloading', 'queued')), '1 of 3 saved');
   assert.equal(summary(rows('saved', 'skipped', 'failed')), '2 of 3 saved, 1 failed');
+});
+test('the TV shows the picked tape, else the one recording, else the last saved', () => {
+  const rows = (...s) => new Map(s.map((state, i) => [String(i), { id: String(i), state }]));
+  assert.equal(onScreen(rows()), null);
+  assert.equal(onScreen(rows('queued')), null);
+  assert.equal(onScreen(rows('saved', 'downloading', 'saved')).id, '1');
+  assert.equal(onScreen(rows('saved', 'skipped', 'queued')).id, '1');
+  assert.equal(onScreen(rows('saved', 'downloading'), '0').id, '0');
+  assert.equal(onScreen(rows('failed')).id, '0');
+  assert.equal(onScreen(rows('saved'), 'gone').id, '0');
+});
+test('on-screen text reads like a VCR', () => {
+  assert.deepEqual(osd(null), ['NO TAPE', 'paste a link']);
+  assert.deepEqual(osd({ state: 'downloading', percent: 55.4 }), ['\u25cf REC', '55%']);
+  assert.deepEqual(osd({ state: 'saved' }), ['\u25b6 PLAY', 'saved']);
+  assert.deepEqual(osd({ state: 'skipped' }), ['\u25b6 PLAY', 'already taped']);
+  assert.deepEqual(osd({ state: 'queued' }), ['\u23f8 STANDBY', 'waiting']);
+  assert.deepEqual(osd({ state: 'failed' }), ['\u23cf EJECT', 'no video']);
 });

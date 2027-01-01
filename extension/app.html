@@ -7,30 +7,44 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="deck">
-    <div class="brand">
-      <h1>X Video Saver</h1>
-      <p>Tape it now, watch it later.</p>
-      <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
-    </div>
-    <div class="slot">
-      <textarea id="links" spellcheck="false" aria-label="Post links" placeholder="Paste X post links here, one per line"></textarea>
-    </div>
-    <div class="keys">
-      <button id="go" disabled>Download</button>
-      <label class="login">
-        <input type="checkbox" id="cookies" role="switch">
-        <span>Use my Chrome login<small>For private or age-restricted posts</small></span>
-      </label>
-    </div>
-    <p id="notice" role="alert"></p>
+  <header>
+    <h1>X Video Saver</h1>
+    <p>Tape it now, watch it later.</p>
   </header>
+
+  <section class="set">
+    <div class="tv">
+      <div class="screen">
+        <canvas id="static" width="160" height="90" aria-hidden="true"></canvas>
+        <img id="tv-picture" alt="" hidden>
+        <div class="osd" aria-hidden="true"><span id="osd-mode"></span><span id="osd-value"></span><span id="osd-title"></span></div>
+        <div class="glass" aria-hidden="true"></div>
+      </div>
+      <div class="controls" aria-hidden="true"><i class="knob"></i><i class="knob"></i><i class="grille"></i></div>
+    </div>
+
+    <div class="vcr">
+      <div class="display"><span id="summary" role="status"></span><span id="count" aria-hidden="true">00:00</span></div>
+      <label class="slot"><span>Insert links</span>
+        <textarea id="links" spellcheck="false" placeholder="https://x.com/name/status/123"></textarea>
+      </label>
+      <div class="keys">
+        <button id="go" disabled>Download</button>
+        <label class="login">
+          <input type="checkbox" id="cookies" role="switch">
+          <span>Use my Chrome login<small>For private or age-restricted posts</small></span>
+        </label>
+      </div>
+      <p id="notice" role="alert"></p>
+    </div>
+  </section>
+
   <main>
-    <p id="summary" role="status"></p>
     <div id="empty">
       <div class="blank" aria-hidden="true"><span>blank tape</span><div class="window"><i class="reel left"></i><i class="reel right"></i></div></div>
-      <h2>Nothing taped yet</h2>
-      <p>On X, choose Share, then Copy link, and paste it above.</p>
+      <div class="plank" aria-hidden="true"></div>
+      <h2>Your shelf is empty</h2>
+      <p>On X, choose Share, then Copy link, and paste it into the VCR.</p>
     </div>
     <ul id="rows"></ul>
   </main>

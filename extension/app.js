@@ -1,5 +1,5 @@
 import { parseLinks } from './links.js';
-import { applyStatus, clock, describe, disconnectNotice, isBusy, postText, safeThumbnail, summary } from './state.js';
+import { applyStatus, clock, describe, onScreen, osd, disconnectNotice, isBusy, postText, safeThumbnail, summary } from './state.js';
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
@@ -9,13 +9,47 @@ let port = null;
 let setupProblem = '';
 
 const cards = new Map();
+let picked = null;
+
+function renderTV() {
+  const row = onScreen(rows, picked);
+  const [mode, value] = osd(row);
+  const info = row?.info ?? {};
+  $('osd-mode').textContent = mode;
+  $('osd-value').textContent = value;
+  $('osd-title').textContent = info.uploader ? `${info.uploader}: ${postText(info.description)}` : '';
+  const picture = safeThumbnail(info.thumbnail);
+  if (picture && $('tv-picture').getAttribute('src') !== picture) $('tv-picture').src = picture;
+  $('tv-picture').hidden = !picture;
+  $('tv-picture').parentElement.classList.toggle('failed', row?.state === 'failed');
+
+  const all = [...rows.values()];
+  const done = all.filter((r) => r.state === 'saved' || r.state === 'skipped').length;
+  $('count').textContent = `${String(done).padStart(2, '0')}:${String(all.length).padStart(2, '0')}`;
+}
+
+// Snow on the screen while there is no picture.
+function snow() {
+  const context = $('static').getContext('2d');
+  const frame = context.createImageData(160, 90);
+  for (let i = 0; i < frame.data.length; i += 4) {
+    frame.data.fill(Math.random() * 200, i, i + 3);
+    frame.data[i + 3] = 255;
+  }
+  context.putImageData(frame, 0, 0);
+}
+snow();
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  setInterval(() => { if ($('tv-picture').hidden) snow(); }, 80);
+}
 
 function makeCard(row) {
   const el = document.createElement('li');
-  el.innerHTML = `<div class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></div>
+  el.innerHTML = `<button class="thumb" title="Show on the TV"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></button>
     <div class="label"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p></div>
     <div class="window" aria-hidden="true"><i class="reel left"></i><i class="reel right"></i></div>
     <p class="note"></p><button class="retry">Try again</button>`;
+  el.querySelector('.thumb').addEventListener('click', () => { picked = row.id; render(); });
   el.querySelector('.retry').addEventListener('click', () => {
     const { id, url } = rows.get(row.id);
     rows.set(id, { id, url, state: 'queued' });
@@ -40,6 +74,7 @@ function render() {
     const info = r.info ?? {};
     const handle = info.uploader_id ?? new URL(r.url).pathname.split('/')[1];
     el.className = r.state;
+    el.classList.toggle('picked', r.id === picked);
     const thumbnail = safeThumbnail(info.thumbnail);
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
@@ -53,6 +88,7 @@ function render() {
     find('.note').textContent = describe(r);
     find('.retry').hidden = r.state !== 'failed';
   }
+  renderTV();
   $('summary').textContent = summary(rows);
   $('empty').hidden = rows.size > 0;
   updateButton();
@@ -110,6 +146,7 @@ $('go').addEventListener('click', () => {
   $('notice').textContent = setupProblem;
   rows = new Map(items.map((i) => [i.id, { ...i, state: 'queued' }]));
   cards.clear();
+  picked = null;
   $('rows').replaceChildren();
   render();
   download(items);
@@ -117,5 +154,6 @@ $('go').addEventListener('click', () => {
 
 $('cookies').addEventListener('change', () => chrome.storage.local.set({ useCookies: $('cookies').checked }));
 chrome.storage.local.get('useCookies', (s) => { $('cookies').checked = s.useCookies === true; });
+renderTV();
 addEventListener('beforeunload', (e) => { if (isBusy(rows)) e.preventDefault(); });
 connect();

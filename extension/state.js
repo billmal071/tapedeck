@@ -36,3 +36,23 @@ export function summary(rows) {
 
 // yt-dlp gives videos under a minute as bare seconds.
 export const clock = (length = '') => (/^\d+$/.test(length) ? `0:${length.padStart(2, '0')}` : length);
+
+export function onScreen(rows, picked) {
+  if (rows.has(picked)) return rows.get(picked);
+  const all = [...rows.values()];
+  return all.find((r) => r.state === 'downloading')
+    ?? all.findLast((r) => r.state === 'saved' || r.state === 'skipped')
+    ?? all.findLast((r) => r.state === 'failed')
+    ?? null;
+}
+
+export function osd(row) {
+  if (!row) return ['NO TAPE', 'paste a link'];
+  return {
+    queued: ['⏸ STANDBY', 'waiting'],
+    downloading: ['● REC', `${Math.round(row.percent ?? 0)}%`],
+    saved: ['▶ PLAY', 'saved'],
+    skipped: ['▶ PLAY', 'already taped'],
+    failed: ['⏏ EJECT', 'no video'],
+  }[row.state];
+}
