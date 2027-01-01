@@ -12,9 +12,10 @@ const cards = new Map();
 
 function makeCard(row) {
   const el = document.createElement('li');
-  el.innerHTML = `<div class="thumb"><img alt="" hidden><div class="veil"></div><span class="length"></span></div>
-    <div class="body"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p>
-    <p class="note"></p><button class="retry">Try again</button></div>`;
+  el.innerHTML = `<div class="thumb"><img alt="" hidden><span class="sticker" aria-hidden="true"></span><span class="length"></span></div>
+    <div class="label"><a class="who" target="_blank" rel="noreferrer"></a><p class="text"></p></div>
+    <div class="window" aria-hidden="true"><i class="reel left"></i><i class="reel right"></i></div>
+    <p class="note"></p><button class="retry">Try again</button>`;
   el.querySelector('.retry').addEventListener('click', () => {
     const { id, url } = rows.get(row.id);
     rows.set(id, { id, url, state: 'queued' });
@@ -42,7 +43,9 @@ function render() {
     const thumbnail = safeThumbnail(info.thumbnail);
     if (thumbnail && find('img').getAttribute('src') !== thumbnail) find('img').src = thumbnail;
     find('img').hidden = !thumbnail;
-    find('.thumb').style.setProperty('--p', `${r.state === 'downloading' ? r.percent ?? 0 : 0}%`);
+    const done = r.state === 'saved' || r.state === 'skipped';
+    el.style.setProperty('--p', done ? 1 : (r.percent ?? 0) / 100);
+    find('.sticker').textContent = { downloading: 'recording', saved: 'saved', skipped: 'already taped', failed: 'no luck' }[r.state] ?? '';
     find('.length').textContent = clock(info.duration_string);
     find('.who').textContent = info.uploader ?? (handle === 'i' ? 'X post' : `@${handle}`);
     find('.who').href = r.url;

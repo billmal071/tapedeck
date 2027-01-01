@@ -7,27 +7,34 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <aside>
-    <h1>X Video Saver</h1>
-    <label for="links">Post links</label>
-    <textarea id="links" spellcheck="false" placeholder="https://x.com/name/status/123&#10;One per line, or paste a whole message"></textarea>
-    <button id="go" disabled>Download</button>
-    <label class="login">
-      <input type="checkbox" id="cookies" role="switch">
-      <span>Use my Chrome login<small>For private or age-restricted posts</small></span>
-    </label>
+  <header class="deck">
+    <div class="brand">
+      <h1>X Video Saver</h1>
+      <p>Tape it now, watch it later.</p>
+      <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
+    <div class="slot">
+      <textarea id="links" spellcheck="false" aria-label="Post links" placeholder="Paste X post links here, one per line"></textarea>
+    </div>
+    <div class="keys">
+      <button id="go" disabled>Download</button>
+      <label class="login">
+        <input type="checkbox" id="cookies" role="switch">
+        <span>Use my Chrome login<small>For private or age-restricted posts</small></span>
+      </label>
+    </div>
     <p id="notice" role="alert"></p>
-    <p class="where">Videos go to Downloads / X Videos. Keep this tab open until they finish.</p>
-  </aside>
+  </header>
   <main>
     <p id="summary" role="status"></p>
     <div id="empty">
-      <div class="frame" aria-hidden="true"></div>
-      <h2>Nothing queued</h2>
-      <p>On X, use Share, then Copy link. Paste as many as you like on the left.</p>
+      <div class="blank" aria-hidden="true"><span>blank tape</span><div class="window"><i class="reel left"></i><i class="reel right"></i></div></div>
+      <h2>Nothing taped yet</h2>
+      <p>On X, choose Share, then Copy link, and paste it above.</p>
     </div>
     <ul id="rows"></ul>
   </main>
+  <footer>Videos go to Downloads / X Videos. Keep this tab open until they finish.</footer>
   <script type="module" src="app.js"></script>
 </body>
 </html>
