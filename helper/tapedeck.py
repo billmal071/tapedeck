@@ -19,7 +19,7 @@ SITES = [
     ('instagram:', re.compile(r'https://www\.instagram\.com/(?:p|tv|reel)/([\w-]+)', re.A),
      'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s', ('instagram.com',)),
     # No login: YouTube can ban an account that yt-dlp uses.
-    ('youtube:', re.compile(r'https://www\.youtube\.com/watch\?v=([\w-]{11})', re.A),
+    ('youtube:', re.compile(r'https://www\.youtube\.com/watch\?v=(?!videoseries|live_stream)([\w-]{11})', re.A),
      'youtube', '%(channel|YouTube).40B - %(title|video).80B [%(id)s]', ()),
 ]
 USUAL = 'res:1080,vcodec:h264,acodec:aac'  # for YouTube: sharp, and plays nearly everywhere. Its best can be 8K, in newer formats.

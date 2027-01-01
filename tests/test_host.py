@@ -188,7 +188,7 @@ class UnitTest(unittest.TestCase):
         for u in ['https://www.tiktok.com/@a', 'https://www.tiktok.com/@a/live', 'https://www.tiktok.com/music/x-1', 'https://www.instagram.com/a',
                   'https://www.instagram.com/stories/a/1', 'https://www.instagram.com/p/A/../../x', 'https://www.tiktok.com.evil.io/@a/video/1',
                   'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ2',
-                  'https://youtu.be/aqz-KE-bpKQ', 'https://www.youtube.com/@Blender', 'https://www.youtube.com/watch?v=aqz-KE-bpK\u00e9']:
+                  'https://youtu.be/aqz-KE-bpKQ', 'https://www.youtube.com/@Blender', 'https://www.youtube.com/watch?v=videoseries', 'https://www.youtube.com/watch?v=live_stream', 'https://www.youtube.com/watch?v=aqz-KE-bpK\u00e9']:
             self.assertFalse(valid_url(u), u)
 
     def test_does_not_suggest_the_chrome_login_when_it_is_already_on(self):

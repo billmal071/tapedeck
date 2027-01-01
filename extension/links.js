@@ -13,7 +13,7 @@ const KINDS = [
     (code) => [`tiktok:${code}`, `https://www.tiktok.com/t/${code}`]],
   [/https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:(?!share\/)[\w.]+\/)?(p|tv|reel)s?\/(?!audio\/)([\w-]+)/gi,
     (type, code) => [`instagram:${code}`, `https://www.instagram.com/${type.toLowerCase()}/${code}`]],
-  [/https?:\/\/(?:(?:(?:www|m|music)\.)?youtube(?:-nocookie)?\.com\/(?:watch\/?\?(?:[^\s#?]*?&)?v=|(?:shorts|live|embed|v)\/)|youtu\.be\/)([\w-]{11})(?![\w-])/gi,
+  [/https?:\/\/(?:(?:(?:www|m|music)\.)?youtube(?:-nocookie)?\.com\/(?:(?:watch\/?)?\?(?:[^\s#?]*?&(?:amp;)?)?v=|(?:shorts|live|embed|v|e|watch)\/)|youtu\.be\/(?:watch\?v=)?)(?!videoseries|live_stream)([\w-]{11})(?:(?![\w-])|(?=https?:\/\/))/gi,
     (id) => [`youtube:${id}`, `https://www.youtube.com/watch?v=${id}`]],
 ];
 
@@ -33,7 +33,7 @@ export const otherLinks = (text) => skipped(text).length;
 
 // Whether a skipped link is from a site we support, such as a profile or a photo.
 export const notAVideo = (text) =>
-  skipped(text).some((link) => /^https?:\/\/(?:[\w-]+\.)*(?:(?:x|twitter|tiktok|instagram|youtube)\.com|youtu\.be)(?:[/?#]|$)/i.test(link));
+  skipped(text).some((link) => /^https?:\/\/(?:[\w-]+\.)*(?:(?:x|twitter|tiktok|instagram|youtube(?:-nocookie)?)\.com|youtu\.be)(?:[/?#]|$)/i.test(link));
 
 // The best name for a tidy link before the site has told us who posted it.
 export function whose(url) {

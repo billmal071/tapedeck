@@ -46,14 +46,23 @@ test('reads Instagram posts and reels', () => {
 test('reads every form of a YouTube link', () => {
   for (const link of ['https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'https://youtube.com/watch?app=desktop&v=aqz-KE-bpKQ&t=10s', 'https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1&index=2',
     'https://youtu.be/aqz-KE-bpKQ?si=abc_123', 'https://www.youtube.com/shorts/aqz-KE-bpKQ?feature=share', 'https://www.youtube.com/live/aqz-KE-bpKQ', 'https://music.youtube.com/watch?v=aqz-KE-bpKQ',
-    'https://www.youtube.com/embed/aqz-KE-bpKQ', 'https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?rel=0', 'HTTPS://YouTu.be/aqz-KE-bpKQ.']) {
+    'https://www.youtube.com/embed/aqz-KE-bpKQ', 'https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?rel=0', 'HTTPS://YouTu.be/aqz-KE-bpKQ.',
+    'https://www.youtube.com/e/aqz-KE-bpKQ', 'https://www.youtube.com/watch/aqz-KE-bpKQ', 'https://www.youtube.com/watch/?v=aqz-KE-bpKQ', 'https://www.youtube.com/?v=aqz-KE-bpKQ',
+    'https://youtube.com/?app=desktop&v=aqz-KE-bpKQ', 'https://youtu.be/watch?v=aqz-KE-bpKQ', 'https://www.youtube.com/watch?app=desktop&amp;v=aqz-KE-bpKQ&amp;t=10s']) {
     assert.deepEqual(parseLinks(`look ${link} nice`), [{ id: 'youtube:aqz-KE-bpKQ', url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' }], link);
   }
+});
+test('reads YouTube links pasted with nothing between them', () => {
+  const t = 'https://youtu.be/aqz-KE-bpKQhttps://www.youtube.com/watch?v=YE7VzlLtp-4http://youtu.be/jNQXAC9IVRwHTTPS://vimeo.com/1';
+  assert.deepEqual(parseLinks(t).map((l) => l.id), ['youtube:aqz-KE-bpKQ', 'youtube:YE7VzlLtp-4', 'youtube:jNQXAC9IVRw']);
+  for (const link of ['https://youtu.be/aqz-KE-bpKQhttp', 'https://youtu.be/aqz-KE-bpKQhttps:', 'https://youtu.be/aqz-KE-bpKQshttps://']) assert.deepEqual(parseLinks(link), [], link);
 });
 test('ignores YouTube links that are not one video', () => {
   const t = ['https://www.youtube.com/@Blender', 'https://www.youtube.com/playlist?list=PLabcdefghijk', 'https://www.youtube.com/channel/UCSMOQeBJ2RAnuFungnQOxLg', 'https://www.youtube.com/watch?list=PL1',
     'https://www.youtube.com/watch?v=short', 'https://www.youtube.com/watch?v=aqz-KE-bpKQtoolong', 'https://youtu.be/aqz-KE-bpKQtoolong', 'https://www.youtube.com/results?search_query=v=aqz-KE-bpKQ',
-    'https://youtube.com.evil.io/watch?v=aqz-KE-bpKQ', 'https://evilyoutube.com/watch?v=aqz-KE-bpKQ', 'https://evil.io/youtu.be/aqz-KE-bpKQ', 'https://www.youtube.com/watch?xv=aqz-KE-bpKQ'];
+    'https://youtube.com.evil.io/watch?v=aqz-KE-bpKQ', 'https://evilyoutube.com/watch?v=aqz-KE-bpKQ', 'https://evil.io/youtu.be/aqz-KE-bpKQ', 'https://www.youtube.com/watch?xv=aqz-KE-bpKQ',
+    'https://www.youtube.com/?xv=aqz-KE-bpKQ', 'https://www.youtube.com/?list=PL1&xv=aqz-KE-bpKQ', 'https://www.youtube.com/watch?v=aqz-KE-bpKQtoolong&t=1', 'https://www.youtube.com/e/aqz-KE-bpKQtoolong',
+    'https://www.youtube.com/embed/videoseries?list=PL1', 'https://www.youtube.com/embed/live_stream?channel=UCSMOQeBJ2RAnuFungnQOxLg', 'https://www.youtube.com/watch?v=videoseries', 'https://youtu.be/live_stream'];
   assert.deepEqual(parseLinks(t.join(' ')), []);
   assert.equal(otherLinks(t.join(' ')), t.length);
 });
@@ -90,11 +99,23 @@ test('reads the TikTok links that leave out the name', () => {
   assert.equal(whose('https://www.tiktok.com/@/video/77'), 'TikTok video');
 });
 test('tells a wrong kind of link from a site that is not supported', () => {
-  for (const link of ['https://www.instagram.com/share/reel/Abc', 'https://www.tiktok.com/@a/photo/12', 'https://x.com/someone', 'https://instagram.com', 'https://www.youtube.com/@Blender', 'https://youtu.be/']) {
+  for (const link of ['https://www.instagram.com/share/reel/Abc', 'https://www.tiktok.com/@a/photo/12', 'https://x.com/someone', 'https://instagram.com', 'https://www.youtube.com/@Blender', 'https://youtu.be/',
+    'https://www.youtube.com/embed/videoseries?list=PL1', 'https://www.youtube-nocookie.com/embed/videoseries?list=PL1', 'https://www.youtube.com/embed/live_stream?channel=UC1']) {
     assert.equal(notAVideo(`https://x.com/a/status/1 ${link}`), true, link);
   }
-  for (const link of ['https://vimeo.com/1', 'https://notyoutube.com/@a', 'https://evilx.com/a', 'https://tiktok.com.evil.io/@a', 'https://x.com/a/status/1', 'no links']) {
+  for (const link of ['https://vimeo.com/1', 'https://notyoutube.com/@a', 'https://youtube-nocookie.com.evil.io/embed/a', 'https://www.youtube-kids.com/a', 'https://evilx.com/a', 'https://tiktok.com.evil.io/@a', 'https://x.com/a/status/1', 'no links']) {
     assert.equal(notAVideo(link), false, link);
+  }
+});
+test('is quick with long text that is made to be slow', () => {
+  const text = ['https://youtube.com/?', 'https://youtube.com/watch?', '&', '&amp;', '&amp;v=', '?v=', 'https://youtube.com/', 'https://youtu.be/watch?a&', 'https://youtu.be/aqz-KE-bpKQ', 'https://youtube-nocookie.', 'a.', '-'];
+  for (const start of ['', 'https://youtube.com/watch?', 'https://youtube.com/?', 'https://youtu.be/', 'https://']) {
+    for (const part of text) {
+      const long = (start + part.repeat(100_000)).slice(0, 100_000), before = performance.now();
+      parseLinks(long); notAVideo(long); otherLinks(long);
+      const took = performance.now() - before;
+      assert.ok(took < 300, `${start} ${part} took ${Math.round(took)} ms`);
+    }
   }
 });
 test('knows which login each link needs', () => {
