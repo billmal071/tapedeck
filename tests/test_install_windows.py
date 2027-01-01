@@ -68,6 +68,8 @@ elif '-m pip' in said:
         f.write(said + ' settings=' + os.environ.get('PIP_CONFIG_FILE', '') + '\n')
     if told('hang'):
         open(os.path.join(here, 'hanging'), 'w').close(); time.sleep(20)
+    if '--target deno' in said:
+        os.makedirs(r'deno\bin'); open(r'deno\bin\deno.exe', 'w').close()
     if told('offline') and '--force-reinstall' in said:  # without it, pip is content with the version it has
         sys.exit('ERROR: No matching distribution found for yt-dlp')
     sys.exit('ERROR: No space left on device' if told('fail') else 0)
@@ -237,7 +239,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(os.path.join(self.current(), 'python', 'pip.log')) as f:
             updates = f.read().splitlines()
         self.assertEqual(len(updates), 4)
-        for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg', 'settings=nul'):
+        for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg', 'settings=nul'):
             self.assertIn(option, updates[1])
         with open(os.path.join(first, 'python', 'pip.log')) as f:
             self.assertEqual(len(f.read().splitlines()), 2)
@@ -284,6 +286,11 @@ target = sys.argv[sys.argv.index('-o') + 1]
     def test_a_computer_with_an_arm_chip_gets_its_own_python(self):
         self.install(PROCESSOR_ARCHITECTURE='ARM64')
         self.assertIn('-aarch64-pc-windows-msvc-', self.asked()[0])
+        with open(os.path.join(self.current(), 'python', 'pip.log')) as f:
+            _, rest, deno = f.read().splitlines()
+        self.assertIn(' yt-dlp[default,curl-cffi] ', rest)
+        self.assertIn('--platform win_amd64', deno)  # there is none for this chip
+        self.assertTrue(os.path.isfile(os.path.join(self.current(), 'bin', 'deno.exe')))
 
     def test_an_old_kind_of_computer_is_told_so(self):
         self.assertIn('64-bit', self.refused(PROCESSOR_ARCHITECTURE='x86'))

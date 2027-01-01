@@ -53,7 +53,7 @@ function Add-Tools {
     [IO.Directory]::CreateDirectory("$runtime\bin") | Out-Null
     if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {  # Deno comes only for the other kind of processor, which Windows 11 can imitate
         Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg')
-        Install-Packages @('--platform', 'win_amd64', '--no-deps', '--target', "$runtime\deno", 'deno')
+        Install-Packages @('--platform', 'win_amd64', '--no-deps', '--target', 'deno', 'deno')
         Move-Item -LiteralPath "$runtime\deno\bin\deno.exe" -Destination "$runtime\bin\deno.exe"
     } else {
         Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg')
