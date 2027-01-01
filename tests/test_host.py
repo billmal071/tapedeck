@@ -42,6 +42,9 @@ if url.endswith('/12'):
     sys.exit('ERROR: [twitter] 12: Read timed out.')
 if url.endswith('/13'):
     print(sys.argv[[i for i, a in enumerate(sys.argv) if a == '--print' and sys.argv[i + 1].startswith('before_dl:')][0] + 1].split(':', 1)[1].split(' ')[0] + ' [1]', flush=True); finished(out + '/z.mp4'); sys.exit()
+if url.endswith('/16'):
+    finished(out + '/q.mp4')
+    sys.exit('ERROR: HTTP Error 404: Not Found\\n[download] Title does not pass filter (!is_live), skipping ..')
 if url.endswith('/15'):
     assert sys.argv[sys.argv.index('--match-filters') + 1] == '!is_live'
     print('[download] Title does not pass filter (!is_live), skipping ..'); sys.exit()
@@ -209,6 +212,23 @@ class HostProcessTest(unittest.TestCase):
     def test_a_live_broadcast_is_refused_with_a_reason(self):
         self.send('https://x.com/a/status/15')
         self.assertIn('Live', self.finish()[-1]['error'])
+
+    def test_a_live_card_does_not_hide_a_real_error(self):
+        self.send('https://x.com/a/status/16')
+        self.assertIn('404', self.finish()[-1]['error'])
+
+    def test_a_planted_symlink_is_not_followed(self):
+        target = os.path.join(self.tmp.name, 'precious'); open(target, 'w').write('keep me')
+        locks = os.path.join(ROOT, 'helper', '.locks'); os.makedirs(locks, exist_ok=True)
+        link = os.path.join(locks, '99001.lock')
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(target, link)
+        self.addCleanup(os.remove, link)
+        self.send('https://x.com/a/status/99001')
+        self.assertEqual(self.finish()[-1]['state'], 'saved')
+        with open(target) as f:
+            self.assertEqual(f.read(), 'keep me')
 
     def test_the_helper_says_which_version_it_is(self):
         write_message(self.p.stdin, {'type': 'ping'})

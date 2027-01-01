@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native Messaging host for X Video Saver: runs yt-dlp for the extension."""
-import fcntl, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time
+import fcntl, json, os, re, shutil, signal, struct, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 POST = re.compile(r'https://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/\d+')
@@ -9,7 +9,8 @@ TEMPLATE = '%(uploader_id)s - %(display_id)s%(playlist_index& #{}|)s.%(ext)s'
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
                        r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
 RETRY_SECONDS = 2
-VERSION = 2  # must match HELPER_VERSION in extension/state.js
+LOCKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.locks')  # ours, not shared /tmp
+VERSION = 3  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -126,9 +127,11 @@ def download(item, out_dir, use_cookies):
     if not valid_url(item.get('url')):
         return status('failed', error='Not an X post link')
     # Two tabs fetching one post would share a .part file, so they take turns.
-    lock = os.path.join(tempfile.gettempdir(), 'xvs-%s.lock' % item['url'].rsplit('/', 1)[1])
     try:
-        turn = open(lock, 'w')
+        os.makedirs(LOCKS, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(LOCKS, item['url'].rsplit('/', 1)[1] + '.lock'),
+                     os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        turn = os.fdopen(fd, 'w')
         fcntl.flock(turn, fcntl.LOCK_EX)
     except OSError:
         turn = None
@@ -162,7 +165,7 @@ def report(code, files, already, log, use_cookies, status):
         # Drop the card errors so the message describes what actually went wrong.
         relevant = [x for x in log if not x.startswith('ERROR:') or x in real] if real else log
         error = classify('\n'.join(relevant))
-        if any('does not pass filter (!is_live)' in x for x in log):
+        if not real and any('does not pass filter (!is_live)' in x for x in log):
             error = "Live broadcasts can't be saved. Try again after it ends."
 
         if error == 'No video in this post' and not use_cookies:

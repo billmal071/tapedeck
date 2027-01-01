@@ -3,6 +3,8 @@ import { HELPER_VERSION, OUTDATED, applyStatus, batchNews, clock, describe, disc
 
 const HOST = 'dev.godofshinobi.xvs';
 const SETUP = disconnectNotice(false);
+// Kept for this tab, so a reload does not lose links.
+const keepDraft = () => sessionStorage.setItem('draft', $('links').value);
 const $ = (id) => document.getElementById(id);
 const cards = new Map();
 const batch = new Map(); // id -> row, for everything asked for since the queue was last empty
@@ -140,7 +142,8 @@ function submit() {
   if (!items.length) return;
   const skipped = otherLinks($('links').value);
   $('links').value = '';
-  $('notice').textContent = skippedNote(skipped) || setupProblem;
+  keepDraft();
+  $('notice').textContent = [setupProblem, skippedNote(skipped)].filter(Boolean).join(' ');
   picked = null;
   start(items);
 }
@@ -175,7 +178,11 @@ function connect() {
       batch.set(r.id, rows.get(r.id));
     }
     // Hand the links back so nothing has to be copied again.
-    if (unfinished.length && !$('links').value) $('links').value = unfinished.map((r) => r.url).join('\n');
+    const typed = $('links').value.trim();
+    const queued = new Set(parseLinks(typed).map((l) => l.id));
+    const back = unfinished.filter((r) => !queued.has(r.id)).map((r) => r.url);
+    $('links').value = [typed, ...back].filter(Boolean).join('\n');
+    keepDraft();
     render();
   });
   port.postMessage({ type: 'ping' });
@@ -186,7 +193,8 @@ $('links').addEventListener('input', () => {
   const other = otherLinks(text);
   $('notice').textContent = text && !parseLinks(text).length
     ? 'No X post links found. A link looks like https://x.com/name/status/123'
-    : skippedNote(other) || setupProblem;
+    : [setupProblem, skippedNote(other)].filter(Boolean).join(' ');
+  keepDraft();
   updateButton();
 });
 $('links').addEventListener('keydown', (e) => {
@@ -216,6 +224,7 @@ chrome.storage.local.get(['useCookies', 'calm'], (s) => {
 });
 snow();
 setInterval(() => { if (!calm && $('tv-picture').hidden) snow(); }, 80);
+$('links').value = sessionStorage.getItem('draft') ?? '';
 showEffects();
 render();
 addEventListener('beforeunload', (e) => { if (isBusy(rows)) e.preventDefault(); });

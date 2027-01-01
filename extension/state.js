@@ -14,7 +14,7 @@ export const isBusy = (rows) => [...rows.values()].some((r) => r.state === 'queu
 export const disconnectNotice = (wasReady) =>
   wasReady
     ? 'The helper stopped. Press Download to try again.'
-    : 'The helper is not set up. Run helper/install.sh, then reload this page.';
+    : 'The helper is not set up. Run helper/install.sh, then press Download.';
 
 export function describe({ state, percent = 0, part = 1, files = [], error, retrying }) {
   if (state === 'queued') return 'Waiting';
@@ -78,5 +78,5 @@ export const toQueue = (items, rows) =>
   items.filter((i) => !['queued', 'downloading'].includes(rows.get(i.id)?.state));
 
 // Bump with VERSION in helper/xvs_host.py: the installed helper is a copy that can fall behind.
-export const HELPER_VERSION = 2;
+export const HELPER_VERSION = 3;
 export const OUTDATED = 'The helper is out of date. Run helper/install.sh, then reload this page.';

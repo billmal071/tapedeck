@@ -20,12 +20,12 @@ document.title='RESULT|'+r.join('|')},300);</script>'''
 
 @unittest.skipUnless(CHROME, 'needs Google Chrome')
 class PageTest(unittest.TestCase):
-    def run_page(self, script, width=1280):
+    def run_page(self, script, width=1280, before=''):
         with tempfile.TemporaryDirectory() as d:
             shutil.copytree(os.path.join(ROOT, 'extension'), d, dirs_exist_ok=True)
             with open(os.path.join(d, 'app.html')) as f:
                 page = f.read()
-            page = page.replace('<script type="module"', STUB + '<script type="module"')
+            page = page.replace('<script type="module"', STUB + f'<script>{before}</script><script type="module"')
             page = page.replace('</body>', STEPS.replace('SCRIPT', script) + '</body>')
             with open(os.path.join(d, 'test.html'), 'w') as f:
                 f.write(page)
@@ -40,10 +40,29 @@ class PageTest(unittest.TestCase):
     def test_links_come_back_when_the_helper_dies(self):
         self.run_page('''
             type('https://x.com/a/status/1 https://x.com/b/status/2'); $('go').click();
-            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:2}); st('1',{state:'saved',files:['/d/a.mp4']});
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:3}); st('1',{state:'saved',files:['/d/a.mp4']});
             host.drop();
             ok('unfinished link is back', $('links').value==='https://x.com/b/status/2');
             ok('download is enabled', !$('go').disabled);''')
+
+    def test_typed_links_survive_a_reload(self):
+        self.run_page('''type('https://x.com/a/status/1');
+            ok('saved for the next load', sessionStorage.draft==='https://x.com/a/status/1');''')
+        self.run_page('''ok('comes back', $('links').value==='https://x.com/a/status/9' && !$('go').disabled);''',
+                      before="sessionStorage.draft='https://x.com/a/status/9';")
+
+    def test_missing_helper_advice_does_not_ask_for_a_reload(self):
+        self.run_page('''host.drop(); ok('no reload', !$('notice').textContent.includes('reload'));''')
+
+    def test_old_helper_warning_is_not_replaced_by_a_skipped_note(self):
+        self.run_page('''host.message({type:'ready',ytdlp:'y',ffmpeg:true});
+            type('https://x.com/a/status/1 https://youtu.be/z'); $('go').click();
+            const t=$('notice').textContent; ok('both', t.includes('out of date') && t.includes('skipped'));''')
+
+    def test_unfinished_links_join_what_is_being_typed(self):
+        self.run_page('''type('https://x.com/a/status/1'); $('go').click();
+            host.message({type:'ready',ytdlp:'y',ffmpeg:true,version:3}); type('https://x.com/b/status/2'); host.drop();
+            ok('both', $('links').value.includes('/status/1') && $('links').value.includes('/status/2'));''')
 
     def test_missing_helper_notice_survives_typing(self):
         self.run_page('''host.drop(); type('https://x.com/a/status/1');
