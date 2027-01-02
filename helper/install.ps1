@@ -120,7 +120,9 @@ try {
         Get-Python
         Add-Tools
     }
-    if (-not (Test-Program "$runtime\$deno" @('--version'))) { Write-Host 'Note: YouTube may not work on this computer. Everything else does.' }
+    $check = 'import subprocess, sys; sys.stderr = None; sys.exit(subprocess.run(sys.argv[2:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=float(sys.argv[1])).returncode != 0)'
+    $seconds = if ($env:TAPEDECK_DENO_SECONDS) { $env:TAPEDECK_DENO_SECONDS } else { 30 }
+    if (-not (Test-Program $python @('-I', '-c', $check, $seconds, "$runtime\$deno", '--version'))) { Write-Host 'Note: YouTube may not work on this computer. Everything else does.' }
     Copy-Item -LiteralPath "$PSScriptRoot\tapedeck.py" -Destination $runtime
 
     $key = [Convert]::FromBase64String((Get-Content -Raw -LiteralPath "$PSScriptRoot\..\extension\manifest.json" | ConvertFrom-Json).key)
