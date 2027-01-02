@@ -1073,6 +1073,7 @@ class HostProcessTest(unittest.TestCase):
         out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
         with open(os.path.join(out, 'big.mp4'), 'wb') as f:
             f.truncate(40 * 1024 * 1024)
+        write_message(self.p.stdin, {'type': 'ping'}); read_message(self.p.stdout)  # it has started
         write_message(self.p.stdin, {'type': 'read', 'name': 'big.mp4', 'token': 1})
         return out
 
@@ -1081,7 +1082,10 @@ class HostProcessTest(unittest.TestCase):
             f.write('hello')
         write_message(self.p.stdin, {'type': 'read', 'name': 'small.mp4', 'token': 2})
         time.sleep(0.3)
-        tokens = [m['token'] for m in self.until_quiet()]
+        tokens = []
+        while 2 not in tokens:
+            tokens.append(read_message(self.p.stdout)['token'])
+        tokens += [m['token'] for m in self.until_quiet()]
         self.assertEqual(tokens.count(2), 1)
         self.assertLess(tokens.count(1), 10)  # of 80
 
