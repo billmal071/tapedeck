@@ -372,6 +372,8 @@ class UnitTest(unittest.TestCase):
                                  "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
                                  'Failed to perform, curl: (6) Could not resolve host: www.youtube.com',
                                  '[WinError 10061] No connection could be made because the target machine actively refused it',
+                                 '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1028)',
+                                 '[WinError 10053] An established connection was aborted by the software in your host machine',
                                  '[WinError 10054] An existing connection was forcibly closed by the remote host'))):
             for login in (None, True, False):
                 with self.subTest(said, login=login):
@@ -590,6 +592,13 @@ class UnitTest(unittest.TestCase):
             name = os.path.basename(rename([path], safe_name('あ' * 59 + '.mp4'))[0])
             self.assertEqual(name, 'あ' * 59 + '.mp4')
             self.assertLess(len(os.path.basename(rename([os.path.join(d, name)], safe_name('あ' * 100))[0]).encode()), 200)
+
+    def test_an_ending_typed_in_the_name_is_not_kept_beside_the_real_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            for typed, ext, name in (('clip.mp4', '.webm', 'clip.webm'), ('clip .WebM', '.mp4', 'clip.mp4'), ('clip.m4a', '.mp4', 'clip (2).mp4'), ('v1.2', '.webm', 'v1.2.webm'), ('.mp4', '.webm', 'x.webm')):
+                path = os.path.join(d, 'x' + ext)
+                open(path, 'w').close()
+                self.assertEqual([os.path.basename(f) for f in rename([path], typed)], [name], typed)
 
     def test_many_renames_to_one_name_lose_nothing(self):
         with tempfile.TemporaryDirectory() as d:

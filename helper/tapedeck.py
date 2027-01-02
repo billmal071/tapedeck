@@ -280,7 +280,7 @@ def trim(info):
 def youtube_reason(said):
     low = said.lower()
     for sign, reason in (('servname|getaddrinfo|name resolution|failed to resolve|could not resolve|unreachable|no route|timed out|connection (refused|reset)|'
-                          'actively refused|forcibly closed|remote end closed', 'Could not reach YouTube. Check your internet connection.'),
+                          'actively refused|forcibly closed|remote end closed|was aborted|eof occurred', 'Could not reach YouTube. Check your internet connection.'),
                          ('http error 403', REFUSED),
                          ('http error 429|rate-limited|likely being blocked', 'YouTube has had too many requests from your connection. Try again in an hour.'),
                          ('not a bot|captcha', 'YouTube wants to check that you are not a robot. Try again later, or on another connection.'),
@@ -590,8 +590,8 @@ def rename(files, name):
     result = []
     for number, path in enumerate(files, 1):
         folder, ext = os.path.dirname(path), os.path.splitext(path)[1]
-        stem = name[:-len(ext)].rstrip() if ext and name.lower().endswith(ext.lower()) else name
-        stem = fit(stem, folder, ext)
+        typed = next((e for e in (ext, '.mp4', '.webm', '.m4a') if e and name.lower().endswith(e.lower())), '')
+        stem = fit(name[:len(name) - len(typed)].rstrip(), folder, ext)
         if not stem:
             return files
         if len(files) > 1:
