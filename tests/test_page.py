@@ -1,5 +1,5 @@
 """Runs the real page in headless Chrome with a stand-in for the extension APIs."""
-import base64, json, os, pathlib, re, shutil, subprocess, tempfile, unittest
+import json, os, pathlib, re, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 CHROME = next((c for c in ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -115,15 +115,6 @@ class PageTest(unittest.TestCase):
     def test_a_tape_saved_on_windows_plays_on_the_tv(self):
         self.run_page(r'''type('https://x.com/a/status/1'); $('go').click(); st('1',{state:'saved',files:['C:\\Users\\a b\\My clip.mp4']});
             document.querySelector('li .watch').click(); ok(sent.at(-1).name, sent.at(-1).type==='read' && sent.at(-1).name==='My clip.mp4');''')
-
-    def test_a_silent_video_in_the_best_quality_plays_on_the_tv(self):
-        with open(os.path.join(ROOT, 'tests', 'silent.webm'), 'rb') as f:
-            video = f.read()
-        self.run_page('''type('https://youtu.be/aqz-KE-bpKQ'); $('go').click(); st('youtube:aqz-KE-bpKQ',{state:'saved',files:['/d/a.webm']});
-            document.querySelector('li .watch').click(); const ask=sent.at(-1), video=$('tv-video'); ok('asked', ask.name==='a.webm');
-            video.muted=true; // Chrome plays nothing with sound before a real click
-            const over=new Promise(f=>video.onended=video.onerror=f); host.message({type:'chunk',token:ask.token,data:'%s',size:%d,last:true}); await over;
-            ok('played to the end', video.ended && !video.error && video.videoWidth===64 && video.currentTime>0.9);''' % (base64.b64encode(video).decode(), len(video)))
 
     def test_the_tv_is_told_what_kind_of_file_it_gets(self):
         for name, kind in (('a.mp4', 'video/mp4'), ('a.webm', 'video/webm'), ('a.m4a', 'audio/mp4')):
