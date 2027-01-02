@@ -90,6 +90,11 @@ def note(text):
         f.write(text + '\\n')
     os.rmdir(busy)
 note(url)
+if 'youtube' in url:
+    import json
+    with open(os.environ['FAKE_LOG'] + '.youtube', 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'args': sys.argv, 'deno': os.environ.get('DENO_DIR'), 'quiet': os.environ.get('DENO_NO_UPDATE_CHECK')}) + '\\n')
+    path = os.path.join(out, 'best.mp4' if '-S' not in sys.argv else 'usual.mp4'); os.makedirs(out, exist_ok=True); open(path, 'w').close(); finished(path); sys.exit()
 if url.endswith('/2'):
     sys.exit('ERROR: [twitter] 2: No video could be found in this tweet')
 if url.endswith('/17'):
@@ -182,7 +187,8 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(post_id(u), post)
         for u in ['https://www.tiktok.com/@a', 'https://www.tiktok.com/@a/live', 'https://www.tiktok.com/music/x-1', 'https://www.instagram.com/a',
                   'https://www.instagram.com/stories/a/1', 'https://www.instagram.com/p/A/../../x', 'https://www.tiktok.com.evil.io/@a/video/1',
-                  'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1']:
+                  'https://www.instagram.com/p/A\n--exec=rm', 'http://www.instagram.com/p/A', 'https://www.youtube.com/watch?v=1', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ2',
+                  'https://youtu.be/aqz-KE-bpKQ', 'https://www.youtube.com/@Blender', 'https://www.youtube.com/watch?v=videoseries', 'https://www.youtube.com/watch?v=live_stream', 'https://www.youtube.com/watch?v=aqz-KE-bpK\u00e9']:
             self.assertFalse(valid_url(u), u)
 
     def test_does_not_suggest_the_chrome_login_when_it_is_already_on(self):
@@ -281,6 +287,114 @@ class UnitTest(unittest.TestCase):
         # The same handle and link id a person would recognise, whichever field each site puts them in.
         self.assertTrue(after('-o', 'https://vm.tiktok.com/ZMabc').startswith('%(uploader,channel|TikTok)s - %(id)s'))
         self.assertTrue(after('-o', 'https://www.instagram.com/p/A').startswith('%(channel,uploader|Instagram)s - %(playlist_id,id)s'))
+
+    YOUTUBE = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+
+    def test_youtube_is_saved_in_1080p_unless_the_best_is_wanted(self):
+        self.assertEqual(post_id(self.YOUTUBE), 'youtube:aqz-KE-bpKQ')
+        usual, best = build_args(self.YOUTUBE, '/tmp/o'), build_args(self.YOUTUBE, '/tmp/o', best=True)
+        for a in (usual, best):
+            self.assertEqual(a[a.index('--use-extractors') + 1], 'youtube')  # not youtube:tab: a whole channel
+            self.assertEqual(a[a.index('--parse-metadata') + 1], 'title:%(description)s')
+            self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '-f'], ['bv*[format_id!*=-sr]+ba/b[format_id!*=-sr]'])  # not what AI made larger
+            self.assertEqual(a[-2:], ['--', self.YOUTUBE])
+        self.assertEqual(usual[usual.index('-S') + 1], 'res:1080,vcodec:h264,acodec:aac')
+        self.assertNotIn('-S', best)
+        names = [a[a.index('-o') + 1] for a in (usual, best)]
+        self.assertEqual(names[0], '%(channel|YouTube).40B - %(title|video).80B [%(id)s]%(playlist_index& #{}|)s.%(ext)s')
+        self.assertNotEqual(*names)  # or yt-dlp would take one for the other
+        for url in ('https://x.com/a/status/1', 'https://vm.tiktok.com/ZMabc', 'https://www.instagram.com/p/A'):
+            self.assertEqual(build_args(url, '/tmp/o', best=True), build_args(url, '/tmp/o'))
+            for option in ('-S', '--replace-in-metadata'):
+                self.assertNotIn(option, build_args(url, '/tmp/o'))
+
+    def test_the_two_qualities_of_a_video_are_kept_apart(self):
+        made = []
+        def attempt(url, out_dir, login, status, best=False):
+            made.append(best)
+            path = os.path.join(out_dir, 'best.webm' if best else 'usual.mp4')
+            open(path, 'w').close()
+            return 0, [path], set(), []
+        with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', attempt), mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')):
+            said = []
+            for best in (False, True, True, False):
+                download({'id': '1', 'url': self.YOUTUBE}, d, None, best)
+                last = send.call_args[0][0]
+                said.append((last['state'], os.path.basename(last['files'][0])))
+            download({'id': '2', 'url': 'https://x.com/a/status/1'}, d, None, False)
+            download({'id': '2', 'url': 'https://x.com/a/status/1'}, d, None, True)
+            self.assertEqual(send.call_args[0][0]['state'], 'skipped')  # the other sites have one quality: the best
+        self.assertEqual(said, [('saved', 'usual.mp4'), ('saved', 'best.webm'), ('skipped', 'best.webm'), ('skipped', 'usual.mp4')])
+        self.assertEqual(made, [False, True, False])
+
+    def test_youtubes_robot_check_gets_a_second_try(self):
+        bot, captcha = ('ERROR: [youtube] aqz-KE-bpKQ: ' + said for said in (
+            'Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication.',
+            'Video unavailable. YouTube is requiring a captcha challenge before playback'))
+        for said, second, state in ((bot, (0, ['/d/a.mp4'], set(), []), 'saved'), (bot, (1, [], set(), [bot]), 'failed'), (captcha, (1, [], set(), [captcha]), 'failed')):
+            with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', side_effect=[(1, [], set(), [said]), second]) as tries, \
+                    mock.patch('tapedeck.send') as send, mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')), mock.patch('tapedeck.RETRY_SECONDS', 0):
+                download({'id': '1', 'url': self.YOUTUBE}, d, best=True)
+            self.assertEqual(([call.args[4] for call in tries.call_args_list], send.call_args[0][0]['state']), ([True, True], state))
+
+    def test_reasons_from_youtube(self):
+        def why(text, login=None):
+            return classify('ERROR: ' + text, login)
+        hint = ' Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ  for how to manually pass cookies'
+        for said, reason in (('Sign in to confirm your age. This video may be inappropriate for some users.' + hint, 'age-restricted'),
+                             ('Sign in to confirm you\u2019re not a bot.' + hint, 'robot'),
+                             ("Private video. Sign in if you've been granted access to this video." + hint, 'private'),
+                             ('This video is private. If the owner of this video has granted you access, please sign in.' + hint, 'private'),
+                             ("Join this channel to get access to members-only content like this video, and other exclusive perks.", 'members'),
+                             ('This video is unavailable', 'removed'),
+                             ('Video unavailable. The uploader has not made this video available in your country', 'country'),
+                             ("Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour.", 'an hour'),
+                             ('Premieres in 2 hours', 'not started'), ('This live event will begin in 3 days.', 'not started'),
+                             ('Requested format is not available. Use --list-formats for a list of available formats', 'did not hand over'),
+                             ('No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues', 'did not hand over'),
+                             ('The following content is not available on this app. Watch on the latest version of YouTube.', 'did not hand over'),
+                             ('Video unavailable. YouTube is requiring a captcha challenge before playback', 'robot'),
+                             ('Please sign in.' + hint, "wants a login for this video, so it can't be saved"),
+                             ('Unable to download API page: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)', 'the site refused to show this post'),
+                             ('Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)', 'an hour'),
+                             ('Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the '
+                              'appropriate issue template. Confirm you are on the latest version using  yt-dlp -U', 'did not hand over'),
+                             ('All player responses are invalid. Your IP is likely being blocked by Youtube', 'an hour'),
+                             ('All player responses are invalid.', 'did not hand over'),
+                             ('Unable to download API page: HTTP Error 503: Service Unavailable (caused by <HTTPError 503: Service Unavailable>)', 'did not hand over'),
+                             ('Unable to download webpage: HTTP Error 500: Internal Server Error (caused by <HTTPError 500: Internal Server Error>)', 'did not hand over'),
+                             ("Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' "
+                              '([Errno 8] nodename nor servname provided, or not known)', 'could not reach youtube'),
+                             *(('Unable to download API page: ' + problem, 'could not reach youtube') for problem in (
+                                 '[Errno 8] nodename nor servname provided, or not known', '[Errno -3] Temporary failure in name resolution', '[Errno 11001] getaddrinfo failed',
+                                 "Failed to resolve 'www.youtube.com' ([Errno -2] Name or service not known)", '[Errno 51] Network is unreachable', 'Read timed out. (read timeout=20.0)',
+                                 '[Errno 61] Connection refused', "('Connection aborted.', ConnectionResetError(54, 'Connection reset by peer'))", '[Errno 65] No route to host',
+                                 "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
+                                 'Failed to perform, curl: (6) Could not resolve host: www.youtube.com',
+                                 '[WinError 10061] No connection could be made because the target machine actively refused it',
+                                 '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1028)',
+                                 '[WinError 10053] An established connection was aborted by the software in your host machine',
+                                 '[WinError 10054] An existing connection was forcibly closed by the remote host'))):
+            for login in (None, True, False):
+                with self.subTest(said, login=login):
+                    got = why('[youtube] aqz-KE-bpKQ: ' + said, login)
+                    self.assertIn(reason, got.lower())
+                    self.assertNotIn('Chrome login', got)
+                    self.assertNotIn('--', got)
+                    self.assertEqual('private' in got, reason in ('private', 'members'), got)
+        self.assertEqual(why('[youtube] aqz-KE-bpKQ: Something new'), 'Something new')
+        self.assertIn('refused', why('unable to download video data: HTTP Error 403: Forbidden'))
+
+    def test_no_login_goes_to_youtube_and_none_is_suggested(self):
+        cookies = [{'domain': d, 'name': 'SID', 'value': 'v', 'path': '/', 'secure': True} for d in ('.youtube.com', '.google.com', '.x.com')]
+        self.assertIsNone(self.login(self.YOUTUBE, cookies))
+        for said in ('ERROR: unable to download video data: HTTP Error 403: Forbidden', 'ERROR: [youtube] aqz-KE-bpKQ: No video formats found!'):
+            for given in (None, cookies):
+                with tempfile.TemporaryDirectory() as d, mock.patch('tapedeck.attempt', return_value=(1, [], set(), [said])), mock.patch('tapedeck.send') as send, \
+                        mock.patch('tapedeck.LOCKS', os.path.join(d, '.locks')):
+                    download({'id': '1', 'url': self.YOUTUBE}, d, given)
+                self.assertEqual(send.call_args[0][0]['state'], 'failed')
+                self.assertNotIn('Chrome login', send.call_args[0][0]['error'])
 
     def test_reasons_from_tiktok_and_instagram(self):
         self.assertEqual(classify('ERROR: [Instagram] A: There is no video in this post'), 'No video in this post')
@@ -479,6 +593,13 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(name, 'あ' * 59 + '.mp4')
             self.assertLess(len(os.path.basename(rename([os.path.join(d, name)], safe_name('あ' * 100))[0]).encode()), 200)
 
+    def test_an_ending_typed_in_the_name_is_not_kept_beside_the_real_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            for typed, ext, name in (('clip.mp4', '.webm', 'clip.webm'), ('clip .WebM', '.mp4', 'clip.mp4'), ('clip.m4a', '.mp4', 'clip (2).mp4'), ('v1.2', '.webm', 'v1.2.webm'), ('.mp4', '.webm', 'x.webm')):
+                path = os.path.join(d, 'x' + ext)
+                open(path, 'w').close()
+                self.assertEqual([os.path.basename(f) for f in rename([path], typed)], [name], typed)
+
     def test_many_renames_to_one_name_lose_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             paths = [os.path.join(d, 'v%d.mp4' % n) for n in range(30)]
@@ -660,6 +781,17 @@ class HostProcessTest(unittest.TestCase):
         self.assertTrue(done['1']['error'].startswith('No video in this post'))
         self.assertIn('Use my Chrome login', done['1']['error'])  # X hides some videos from logged-out visitors
         self.assertNotIn('evil.com', open(self.log).read())
+
+    def test_the_best_quality_is_passed_on_and_the_engine_keeps_to_our_folder(self):
+        for best in (True, False):
+            write_message(self.p.stdin, {'type': 'download', 'best': best, 'items': [{'id': '1', 'url': 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'}]})
+            self.assertEqual(self.finish()[-1]['state'], 'saved')
+        with open(self.log + '.youtube', encoding='utf-8') as f:
+            best, usual = map(json.loads, f)
+        self.assertNotIn('-S', best['args'])
+        self.assertIn('-S', usual['args'])
+        self.assertEqual(os.path.dirname(best['deno']), os.path.dirname(os.path.abspath(HOST)))  # where its .locks are too
+        self.assertEqual(best['quiet'], '1')
 
     def test_resumed_download_counts_as_saved(self):
         self.send('https://x.com/a/status/5')
@@ -950,6 +1082,7 @@ class HostProcessTest(unittest.TestCase):
         out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
         with open(os.path.join(out, 'big.mp4'), 'wb') as f:
             f.truncate(40 * 1024 * 1024)
+        write_message(self.p.stdin, {'type': 'ping'}); read_message(self.p.stdout)  # it has started
         write_message(self.p.stdin, {'type': 'read', 'name': 'big.mp4', 'token': 1})
         return out
 
@@ -958,7 +1091,10 @@ class HostProcessTest(unittest.TestCase):
             f.write('hello')
         write_message(self.p.stdin, {'type': 'read', 'name': 'small.mp4', 'token': 2})
         time.sleep(0.3)
-        tokens = [m['token'] for m in self.until_quiet()]
+        tokens = []
+        while 2 not in tokens:
+            tokens.append(read_message(self.p.stdout)['token'])
+        tokens += [m['token'] for m in self.until_quiet()]
         self.assertEqual(tokens.count(2), 1)
         self.assertLess(tokens.count(1), 10)  # of 80
 
@@ -968,12 +1104,13 @@ class HostProcessTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertLess(len(self.until_quiet()), 10)
 
-    def test_saved_audio_plays_and_other_files_say_why_not(self):
+    def test_saved_audio_and_silent_video_play_and_other_files_say_why_not(self):
         out = os.path.join(self.tmp.name, 'out'); os.makedirs(out)
-        for name in ('space.m4a', 'odd.mkv'):
+        for name in ('space.m4a', 'silent.webm', 'odd.mkv'):
             with open(os.path.join(out, name), 'w') as f:
                 f.write('hello')
         self.assertEqual(self.read_back('space.m4a'), b'hello')
+        self.assertEqual(self.read_back('silent.webm'), b'hello')
         refused = self.read_back('odd.mkv')
         self.assertEqual(refused['token'], 7)
         self.assertNotIn('no longer', refused['error'])

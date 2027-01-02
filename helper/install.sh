@@ -16,7 +16,7 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "This installer is for Mac and Linux, on a 64-bit computer. On Windows, run helper\\install.ps1 in PowerShell." >&2; exit 1 ;;
 esac
 downloads="$HOME/Downloads"
-size="60 MB"
+size="100 MB"
 case "$(uname -s)" in
   Darwin)
     app="$HOME/Library/Application Support/Tape Deck"
@@ -25,7 +25,7 @@ case "$(uname -s)" in
     app="$HOME/.local/share/tapedeck"
     chrome="${XDG_CONFIG_HOME:-$HOME/.config}/google-chrome"
     chromium="${XDG_CONFIG_HOME:-$HOME/.config}/chromium"
-    size="120 MB"
+    size="160 MB"
     # As downloads_folder in tapedeck.py: the home folder itself means there is no better answer.
     case "$(xdg-user-dir DOWNLOAD 2>/dev/null || true)" in
       "$HOME" | "$HOME/") ;;
@@ -88,7 +88,7 @@ add_tools() {  # the latest yt-dlp and ffmpeg. If they do not work, $problem say
   echo "Getting the latest yt-dlp and ffmpeg. This can take a minute or two."
   problem="$no_download"
   # Without internet pip keeps the version it has and calls that a success, so yt-dlp is always fetched again.
-  pip_install --force-reinstall --no-deps yt-dlp && pip_install --upgrade 'yt-dlp[default,curl-cffi]' imageio-ffmpeg || return 1
+  pip_install --force-reinstall --no-deps yt-dlp && pip_install --upgrade 'yt-dlp[default,curl-cffi,deno]' imageio-ffmpeg deno || return 1
   problem="yt-dlp or ffmpeg does not run on this computer. Nothing was changed."
   local ffmpeg
   ffmpeg="$(env -u IMAGEIO_FFMPEG_EXE "$python" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())' 2>/dev/null)" || return 1
@@ -106,6 +106,8 @@ if ! reuse; then
   download_python
   add_tools || stop "$problem"
 fi
+check='import subprocess, sys; sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode != 0)'
+"$python" -I -c "$check" "${TAPEDECK_DENO_SECONDS:-30}" "$runtime/python/bin/deno" --version >/dev/null 2>&1 || echo "Note: YouTube may not work on this computer. Everything else does."
 
 # macOS can stop Chrome running scripts kept in Documents or Desktop, so run a copy.
 cp "$here/tapedeck.py" "$runtime/tapedeck.py"

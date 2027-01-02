@@ -28,7 +28,7 @@ function Test-Program($program, $arguments) {
 }
 
 function Get-Python {
-    Write-Host 'Downloading what Tape Deck needs (about 70 MB).'
+    Write-Host 'Downloading what Tape Deck needs (about 110 MB).'
     $tag = $python_version.Split('+')[1]
     & curl.exe -fL --progress-bar --proto '=https' --retry 2 --connect-timeout 20 -o python.tar.gz `
         "https://github.com/astral-sh/python-build-standalone/releases/download/$tag/cpython-$($python_version.Replace('+', '%2B'))-$build-install_only_stripped.tar.gz"
@@ -50,8 +50,14 @@ function Add-Tools {
     Write-Host 'Getting the latest yt-dlp and ffmpeg. This can take a minute or two.'
     # Without internet pip keeps the version it has and calls that a success, so yt-dlp is always fetched again.
     Install-Packages @('--force-reinstall', '--no-deps', 'yt-dlp')
-    Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg')
     [IO.Directory]::CreateDirectory("$runtime\bin") | Out-Null
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {  # Deno comes only for the other kind of processor, which Windows 11 can imitate
+        Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg')
+        Install-Packages @('--platform', 'win_amd64', '--no-deps', '--target', 'deno', 'deno')
+        Move-Item -LiteralPath "$runtime\deno\bin\deno.exe" -Destination "$runtime\bin\deno.exe"
+    } else {
+        Install-Packages @('--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg', 'deno')
+    }
     [IO.File]::WriteAllText("$runtime\bin\yt-dlp.py", "import yt_dlp`r`nyt_dlp.main()`r`n")
     Get-ChildItem -LiteralPath "$runtime\python\Lib\site-packages\imageio_ffmpeg\binaries" -Filter 'ffmpeg*.exe' | Select-Object -First 1 |
         ForEach-Object { New-Item -ItemType HardLink -Path "$runtime\bin\ffmpeg.exe" -Value $_.FullName | Out-Null }
@@ -82,8 +88,8 @@ try {
         throw 'This computer does not let the installer run. That is common on a work computer: ask whoever looks after it.'
     }
     switch ($env:PROCESSOR_ARCHITECTURE) {
-        'AMD64' { $build = 'x86_64-pc-windows-msvc'; $sum = '8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932' }
-        'ARM64' { $build = 'aarch64-pc-windows-msvc'; $sum = '5c4f730b340221d5513ca9f6490d85e987b7ea295287534bd03a5b4712e0b6db' }
+        'AMD64' { $build = 'x86_64-pc-windows-msvc'; $deno = 'python\Scripts\deno.exe'; $sum = '8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932' }
+        'ARM64' { $build = 'aarch64-pc-windows-msvc'; $deno = 'bin\deno.exe'; $sum = '5c4f730b340221d5513ca9f6490d85e987b7ea295287534bd03a5b4712e0b6db' }
         default { throw 'Tape Deck needs 64-bit Windows 10 or 11.' }
     }
     $downloads = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
@@ -114,6 +120,9 @@ try {
         Get-Python
         Add-Tools
     }
+    $check = 'import subprocess, sys; sys.stderr = None; sys.exit(subprocess.run(sys.argv[2:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=float(sys.argv[1])).returncode != 0)'
+    $seconds = if ($env:TAPEDECK_DENO_SECONDS) { $env:TAPEDECK_DENO_SECONDS } else { 30 }
+    if (-not (Test-Program $python @('-I', '-c', $check, $seconds, "$runtime\$deno", '--version'))) { Write-Host 'Note: YouTube may not work on this computer. Everything else does.' }
     Copy-Item -LiteralPath "$PSScriptRoot\tapedeck.py" -Destination $runtime
 
     $key = [Convert]::FromBase64String((Get-Content -Raw -LiteralPath "$PSScriptRoot\..\extension\manifest.json" | ConvertFrom-Json).key)

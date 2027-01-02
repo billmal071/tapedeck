@@ -18,11 +18,15 @@ SITES = [
      'TikTok,vm.tiktok', '%(uploader,channel|TikTok)s - %(id)s', ('tiktok.com',)),
     ('instagram:', re.compile(r'https://www\.instagram\.com/(?:p|tv|reel)/([\w-]+)', re.A),
      'Instagram', '%(channel,uploader|Instagram)s - %(playlist_id,id)s', ('instagram.com',)),
+    # No login: YouTube can ban an account that yt-dlp uses.
+    ('youtube:', re.compile(r'https://www\.youtube\.com/watch\?v=(?!videoseries|live_stream)([\w-]{11})', re.A),
+     'youtube', '%(channel|YouTube).40B - %(title|video).80B [%(id)s]', ()),
 ]
+USUAL = 'res:1080,vcodec:h264,acodec:aac'  # for YouTube: sharp, and plays nearly everywhere. Its best can be 8K, in newer formats.
 NUMBER_AND_TYPE = '%(playlist_index& #{}|)s.%(ext)s'  # numbered when a post has several videos
 
 TRANSIENT = re.compile(r'timed? ?out|connection (reset|refused|aborted)|temporary failure|network is unreachable|'
-                       r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)', re.I)
+                       r'remote end closed|incomplete ?read|unable to connect|http error (5\d\d|429)|not a bot|captcha challenge', re.I)
 RETRY_SECONDS = 2
 FOLLOW_SECONDS = 10
 LOGIN_SECONDS = 60  # yt-dlp reads its login file when it starts, so an older one is not needed even if in use
@@ -33,8 +37,9 @@ CHUNK = 512 * 1024  # Chrome accepts at most 1 MB per message from a host
 MAX_PLAY = 500 * 1024 * 1024
 RECORD = '.saved.jsonl'  # in the videos folder: which files each post was saved as
 LIVE = 'does not pass filter (!is_live)'
+REFUSED = 'The site refused to show this post. Try again later.'
 DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³])\s*(\.|$)', re.I)  # Windows keeps these names for itself
-VERSION = 12  # must match HELPER_VERSION in extension/state.js
+VERSION = 13  # must match HELPER_VERSION in extension/state.js
 
 write_lock = threading.Lock()
 proc_lock = threading.RLock()  # a signal can re-enter shutdown()
@@ -138,6 +143,10 @@ def post_id(url):
     return find_site(url)[0]
 
 
+def from_youtube(url):
+    return post_id(url).startswith('youtube:')
+
+
 def redirect_of(url):
     """Where a link leads, or '' if it leads nowhere or the site cannot be reached."""
     parts = urlsplit(url)
@@ -165,15 +174,27 @@ def full_link(url):
     return url
 
 
-def build_args(url, out_dir, login=None):
+def build_args(url, out_dir, login=None, best=False):
     _, extractors, template, _ = find_site(url)
+    wanted, extra = 'bv*+ba/b', []
+    if from_youtube(url):
+        wanted = 'bv*[format_id!*=-sr]+ba/b[format_id!*=-sr]'  # not the versions that AI made larger
+        extra = ['--parse-metadata', 'title:%(description)s',  # people know a video there by its title
+                 # For the file name: yt-dlp cuts it to size, then swaps these for look-alikes of 3 bytes. A dot in front would hide it.
+                 '--parse-metadata', '%(channel,uploader|)s:%(channel)s',
+                 '--replace-in-metadata', 'channel,title', r'[\s"*:<>?|/\\]+', ' ',
+                 '--replace-in-metadata', 'channel,title', r'^[\s.]+|\s+$', '']
+        if best:
+            template = template.replace('[%(id)s]', '[%(id)s] best')  # so yt-dlp does not take the usual one for it
+        else:
+            extra += ['-S', USUAL]
     args = ['--ignore-config', '--no-quiet', '--newline', '--no-simulate',
             '--progress-template', 'download:TAPEDECK %(progress._percent_str)s|%(info.id)s|%(info.format_id)s',
             '--print', 'before_dl:TAPEDECKINFO %(.{uploader,uploader_id,description,thumbnail,duration_string})j',
             '--print', 'after_move:TAPEDECKFILE %(filepath)s',
             '--use-extractors', extractors,
             '--match-filters', '!is_live',  # a live broadcast would record without end
-            '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-P', out_dir, '-o', template]
+            '-f', wanted, '--merge-output-format', 'mp4', '-P', out_dir, '-o', template, *extra]
     if login:
         args += ['--cookies', login]
     return args + ['--', url]
@@ -256,11 +277,34 @@ def trim(info):
     return {k: info[k] for k in keys if info.get(k)}
 
 
+def youtube_reason(said):
+    low = said.lower()
+    for sign, reason in (('servname|getaddrinfo|name resolution|failed to resolve|could not resolve|unreachable|no route|timed out|connection (refused|reset)|'
+                          'actively refused|forcibly closed|remote end closed|was aborted|eof occurred', 'Could not reach YouTube. Check your internet connection.'),
+                         ('http error 403', REFUSED),
+                         ('http error 429|rate-limited|likely being blocked', 'YouTube has had too many requests from your connection. Try again in an hour.'),
+                         ('not a bot|captcha', 'YouTube wants to check that you are not a robot. Try again later, or on another connection.'),
+                         (r'requested format|no video formats|on this app|player response|http error 5\d\d', 'YouTube did not hand over this video. Try again later, or run the Tape Deck installer again.'),
+                         ('confirm your age', "Age-restricted YouTube videos can't be saved, because they need a YouTube login and Tape Deck does not use yours."),
+                         ('private|members|join this channel', "This YouTube video is private or only for members, so it can't be saved."),
+                         ('sign in|--cookies', "YouTube wants a login for this video, so it can't be saved."),
+                         ('premieres|will begin', 'This video has not started yet. Try again after it ends.'),
+                         ('country', 'This YouTube video is not available in your country.'),
+                         ('unavailable|not available|removed|terminated', 'This YouTube video is not available. It may have been removed.')):
+        if re.search(sign, low):
+            return reason
+    return said[:200]
+
+
 def classify(output, use_cookies=False):
+    """Why it failed. use_cookies is None for a site that never gets the login."""
     # Only ERROR lines: the rest of the log holds usernames and routine cookie messages.
     errors = [line[6:].strip() for line in output.splitlines() if line.startswith('ERROR:')]
     error = errors[-1] if errors else ''
     low = error.lower()
+    youtube = re.match(r'\[youtube\] [\w-]+: (.*)', error)
+    if youtube:
+        return youtube_reason(youtube[1])
     if 'no suitable extractor found for url https://www.tiktok.com' in low:  # a dead short link, or a slideshow
         return 'This TikTok link does not lead to a video. It may have been removed.'
     if re.search(r'no video could be found|no video formats found|no suitable extractor|there is no video|requested format is not available', low):
@@ -274,7 +318,7 @@ def classify(output, use_cookies=False):
     if (needs_login or refused) and use_cookies:
         return 'The site would not show this post, even with your Chrome login. Check that you are logged in and it opens in Chrome, or try again later.'
     if refused:
-        return 'The site refused to show this post. Try again later.'
+        return REFUSED
     if needs_login:
         return 'This post needs a login. Switch on "Use my Chrome login" and try again.'
     return error[:200] or 'Download failed'
@@ -301,18 +345,20 @@ def send(obj):
         pass  # the extension has gone away
 
 
-def attempt(url, out_dir, login, status):
+def attempt(url, out_dir, login, status, best=False):
     """One yt-dlp run: (exit code, files, already-there paths, log), or None when shutting down."""
     with proc_lock:
         if closing:
             return None
-        proc = subprocess.Popen((find_ytdlp() or ['yt-dlp']) + build_args(url, out_dir, login), stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen((find_ytdlp() or ['yt-dlp']) + build_args(url, out_dir, login, best), stdin=subprocess.DEVNULL,
+                                # yt-dlp runs YouTube's scripts in Deno, which would keep its files in the home folder.
+                                env={**os.environ, 'DENO_DIR': os.path.join(os.path.dirname(LOCKS), '.deno'), 'DENO_NO_UPDATE_CHECK': '1'},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
                                 **({'creationflags': subprocess.CREATE_NO_WINDOW} if WINDOWS else {'start_new_session': True}))
         running.add(proc)
     status('downloading', percent=0)
     log, files, already = [], [], set()
-    part, key, best = 0, None, 0.0
+    part, key, highest = 0, None, 0.0
     for line in proc.stdout:
         line = line.rstrip('\n')
         if line.startswith('TAPEDECK '):
@@ -322,9 +368,9 @@ def attempt(url, out_dir, login, status):
             except ValueError:
                 continue
             if current != key:  # video, audio and each extra video download separately
-                part, key, best = part + 1, current, 0.0
-            best = max(best, percent)
-            status('downloading', part=part, percent=best)
+                part, key, highest = part + 1, current, 0.0
+            highest = max(highest, percent)
+            status('downloading', part=part, percent=highest)
         elif line.startswith('TAPEDECKINFO '):
             try:
                 status('downloading', info=trim(json.loads(line.removeprefix('TAPEDECKINFO '))))
@@ -342,7 +388,7 @@ def attempt(url, out_dir, login, status):
     return code, files, already, log
 
 
-def download(item, out_dir, cookies=None):
+def download(item, out_dir, cookies=None, best=False):
     info, login = {}, None
 
     def status(state, **extra):
@@ -351,9 +397,12 @@ def download(item, out_dir, cookies=None):
         send({'type': 'status', 'id': item.get('id'), 'state': state, **extra})
 
     if not valid_url(item.get('url')):
-        return status('failed', error='Not a link to a post on X, TikTok or Instagram')
+        return status('failed', error='Not a link to a video on YouTube, X, TikTok or Instagram')
     url = full_link(item['url'])
     post, name = post_id(url), safe_name(item.get('name'))
+    if from_youtube(url):
+        cookies = None
+        post += '+best' if best else ''  # both can be saved
     # Two tabs fetching one post would share a .part file, so they take turns.
     turn = take_turn(post.replace(':', '-'))
     try:
@@ -370,7 +419,7 @@ def download(item, out_dir, cookies=None):
         moved = [(own, path) for path, own in known['kept'] if try_move(path, own)]
         try:
             login = write_login(url, cookies)
-            result = attempt(url, out_dir, login, status)
+            result = attempt(url, out_dir, login, status, best)
             if result and result[0] != 0 and any(TRANSIENT.search(x) for x in result[3] if x.startswith('ERROR:')):
                 status('downloading', retrying=True, percent=0)
                 time.sleep(RETRY_SECONDS)
@@ -378,12 +427,12 @@ def download(item, out_dir, cookies=None):
                 if login:  # another tab's helper may have cleared it by now
                     delete_login(login)
                     login = write_login(url, cookies)
-                result = attempt(url, out_dir, login, status)
+                result = attempt(url, out_dir, login, status, best)
                 if result:
                     result = (result[0], result[1], result[2] - saved_before, result[3])
             if result:
                 live = any(LIVE in x for x in result[3])  # that part may be savable later
-                report(*result, cookies is not None, status, name,
+                report(*result, None if from_youtube(url) else cookies is not None, status, name,
                        lambda files: remember(out_dir, post, files, result[1], name, info, whole=not live))
         finally:
             if login:
@@ -417,7 +466,7 @@ def report(code, files, already, log, use_cookies, status, name='', record=lambd
         if not real and any(LIVE in x for x in log):
             error = "Live broadcasts can't be saved. Try again after it ends."
 
-        if error == 'No video in this post' and not use_cookies:
+        if error == 'No video in this post' and use_cookies is False:
             error += '. If you can see one yourself, switch on "Use my Chrome login".'
         status('failed', error=error)
 
@@ -541,8 +590,8 @@ def rename(files, name):
     result = []
     for number, path in enumerate(files, 1):
         folder, ext = os.path.dirname(path), os.path.splitext(path)[1]
-        stem = name[:-len(ext)].rstrip() if ext and name.lower().endswith(ext.lower()) else name
-        stem = fit(stem, folder, ext)
+        typed = next((e for e in (ext, '.mp4', '.webm', '.m4a') if e and name.lower().endswith(e.lower())), '')
+        stem = fit(name[:len(name) - len(typed)].rstrip(), folder, ext)
         if not stem:
             return files
         if len(files) > 1:
@@ -565,7 +614,7 @@ def send_video(name, token, out_dir, request):
     def refuse(error):
         send({'type': 'notice', 'token': token, 'error': error})
 
-    if not plain_name(name) or not name.endswith(('.mp4', '.m4a')):
+    if not plain_name(name) or not name.endswith(('.mp4', '.webm', '.m4a')):
         return refuse("This kind of file can't play here. Open the videos folder instead.")
     try:
         with os.fdopen(open_ours(os.path.join(out_dir, name), os.O_RDONLY), 'rb') as f:
@@ -624,7 +673,7 @@ def handle(msg, pool, out_dir):
     elif msg.get('type') == 'download':
         for item in [i for i in msg.get('items') or [] if isinstance(i, dict)]:
             send({'type': 'status', 'id': item.get('id'), 'state': 'queued'})
-            pool.submit(download, item, out_dir, msg.get('cookies'))
+            pool.submit(download, item, out_dir, msg.get('cookies'), msg.get('best') is True)
 
 
 def main():

@@ -58,7 +58,7 @@ def exe(path, code):
 # Stands in for the Python the installer downloads, so that these tests stay off the network.
 # A file beside it tells it to fail, to hang, to be broken, to lack XML or to be offline.
 FAKE_PYTHON = r'''
-import os, subprocess, sys, time
+import os, shutil, subprocess, sys, time
 here, said = os.path.dirname(os.path.abspath(sys.argv[0])), ' '.join(sys.argv[1:])
 told = lambda what: os.path.exists(os.path.join(here, what))
 if '-m pip --version' in said:
@@ -68,6 +68,8 @@ elif '-m pip' in said:
         f.write(said + ' settings=' + os.environ.get('PIP_CONFIG_FILE', '') + '\n')
     if told('hang'):
         open(os.path.join(here, 'hanging'), 'w').close(); time.sleep(20)
+    if '--target deno' in said:
+        os.makedirs(r'deno\bin'); shutil.copy(os.path.join(here, 'Scripts', 'deno.exe'), r'deno\bin')
     if told('offline') and '--force-reinstall' in said:  # without it, pip is content with the version it has
         sys.exit('ERROR: No matching distribution found for yt-dlp')
     sys.exit('ERROR: No space left on device' if told('fail') else 0)
@@ -84,6 +86,7 @@ else:
 def fake_python(folder):
     exe(os.path.join(folder, 'python.exe'), FAKE_PYTHON)
     exe(os.path.join(folder, 'Lib', 'site-packages', 'imageio_ffmpeg', 'binaries', 'ffmpeg-win-x86_64-v7.1.exe'), 'print("ffmpeg")')
+    exe(os.path.join(folder, 'Scripts', 'deno.exe'), 'print("deno")')
 
 
 class BothInstallersTest(unittest.TestCase):
@@ -237,7 +240,7 @@ target = sys.argv[sys.argv.index('-o') + 1]
         with open(os.path.join(self.current(), 'python', 'pip.log')) as f:
             updates = f.read().splitlines()
         self.assertEqual(len(updates), 4)
-        for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi]', 'imageio-ffmpeg', 'settings=nul'):
+        for option in ('-I', '--isolated', '--only-binary :all:', '--upgrade', 'yt-dlp[default,curl-cffi,deno]', 'imageio-ffmpeg deno settings=nul'):
             self.assertIn(option, updates[1])
         with open(os.path.join(first, 'python', 'pip.log')) as f:
             self.assertEqual(len(f.read().splitlines()), 2)
@@ -282,8 +285,26 @@ target = sys.argv[sys.argv.index('-o') + 1]
             running.stdin.close()
 
     def test_a_computer_with_an_arm_chip_gets_its_own_python(self):
-        self.install(PROCESSOR_ARCHITECTURE='ARM64')
+        said = self.install(PROCESSOR_ARCHITECTURE='ARM64')
+        self.assertNotIn('YouTube', said)
         self.assertIn('-aarch64-pc-windows-msvc-', self.asked()[0])
+        with open(os.path.join(self.current(), 'python', 'pip.log')) as f:
+            _, rest, deno = f.read().splitlines()
+        self.assertIn(' yt-dlp[default,curl-cffi] ', rest)
+        self.assertIn('--platform win_amd64', deno)  # there is none for this chip
+        self.assertTrue(os.path.isfile(os.path.join(self.current(), 'bin', 'deno.exe')))
+
+    def test_a_computer_where_deno_does_not_run_is_told_about_youtube(self):
+        self.assertNotIn('YouTube', self.install())
+        for name, harm in (('broken', lambda path: open(path, 'w').close()), ('refuses', lambda path: exe(path, 'raise SystemExit(1)')),
+                           ('hangs', lambda path: exe(path, 'import time; time.sleep(20)')), ('missing', os.remove)):
+            with self.subTest(name):
+                harm(os.path.join(self.current(), 'python', 'Scripts', 'deno.exe'))
+                done = subprocess.run(**self.command(TAPEDECK_DENO_SECONDS='1' if name == 'hangs' else ''), capture_output=True, timeout=60)
+                self.assertEqual([x for x in done.stdout.splitlines() if 'YouTube' in x], ['Note: YouTube may not work on this computer. Everything else does.'])
+                self.assertIn('helper is ready', done.stdout)
+                self.assertNotIn('Traceback', done.stderr)
+                self.works()
 
     def test_an_old_kind_of_computer_is_told_so(self):
         self.assertIn('64-bit', self.refused(PROCESSOR_ARCHITECTURE='x86'))

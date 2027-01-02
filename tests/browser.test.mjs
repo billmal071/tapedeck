@@ -39,10 +39,10 @@ async function open({ width = 1280, reduced = false } = {}) {
   assert.ok(await started(), 'the page did not start');
   await run('sessionStorage.clear(); document.getElementById("links").value = "";');
 }
-const saveOne = () => run(`
+const saveOne = (file = 'a.mp4') => run(`
   const links = document.getElementById('links');
   links.value = 'https://x.com/a/status/1'; links.dispatchEvent(new Event('input')); document.getElementById('go').click();
-  host.message({ type: 'status', id: '1', state: 'saved', files: ['/d/a.mp4'] });
+  host.message({ type: 'status', id: '1', state: 'saved', files: ['/d/${file}'] });
   links.value = 'https://x.com/a/status/2'; links.dispatchEvent(new Event('input'));`);
 const box = (selector) => run(`
   const el = document.querySelector('${selector}'); el.scrollIntoView({ block: 'center' });
@@ -195,4 +195,20 @@ test('pressing Watch brings the TV into view', opts, async () => {
   await run('document.querySelector("li .watch").click();');
   const { top, bottom } = await run('const r = document.querySelector(".screen").getBoundingClientRect(); return { top: r.top, bottom: r.bottom };');
   assert.ok(top >= -1 && bottom <= 901, `screen at ${top}..${bottom}`);
+});
+
+test('a silent video in the best quality plays to its end after a click on Watch', opts, async () => {
+  await open({ reduced: true });
+  await saveOne('a.webm');
+  const { x, top, bottom } = await box('li .watch');
+  const press = { x, y: (top + bottom) / 2, button: 'left', clickCount: 1 };
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...press });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...press });
+  const video = readFileSync(new URL('silent.webm', import.meta.url));
+  const asked = await run(`const { type, name, token } = sent.at(-1);
+    host.message({ type: 'chunk', token, data: '${video.toString('base64')}', size: ${video.length}, last: true }); return [type, name];`);
+  assert.deepEqual(asked, ['read', 'a.webm']);
+  const state = () => run('const v = document.getElementById("tv-video"); return { over: v.ended, error: v.error?.message, width: v.videoWidth, shown: !v.hidden };');
+  for (let i = 0; i < 600 && !(await state()).over && !(await state()).error; i++) await wait(50);
+  assert.deepEqual(await state(), { over: true, width: 64, shown: true });
 });
